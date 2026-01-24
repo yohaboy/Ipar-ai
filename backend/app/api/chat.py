@@ -169,6 +169,19 @@ async def send_message(
         for msg in reversed(history)
     ]
     
+    # Handle threading/parent message
+    parent_message_content = None
+    if message_data.parent_id:
+        parent_msg_result = await db.execute(
+            select(Message).where(Message.id == message_data.parent_id, Message.user_id == current_user.id)
+        )
+        parent_msg = parent_msg_result.scalar_one_or_none()
+        if parent_msg:
+            parent_message_content = parent_msg.content
+        else:
+            # If parent not found or invalid, we just ignore it for safety
+            logger.warning(f"Parent message {message_data.parent_id} not found for user {current_user.id}")
+
     # Generate AI response
     ai_response_content = await ai_agent.generate_response(
         user_message=user_message_content,
@@ -194,6 +207,7 @@ async def send_message(
             "relationship_stage": user_memory.relationship_stage,
         },
         conversation_history=history_list,
+        parent_message=parent_message_content,
     )
     
     # Save messages
@@ -201,13 +215,16 @@ async def send_message(
         user_id=current_user.id,
         sender=MessageSender.USER,
         content=user_message_content,
+        parent_id=message_data.parent_id
     )
     db.add(user_msg)
+    await db.flush() # Flush to get user_msg.id
     
     ai_msg = Message(
         user_id=current_user.id,
         sender=MessageSender.AI,
         content=ai_response_content,
+        parent_id=user_msg.id
     )
     db.add(ai_msg)
     
@@ -261,3 +278,31 @@ async def get_chat_history(
         page=page,
         page_size=page_size,
     )
+
+
+@router.get("/{message_id}/replies", response_model=List[MessageResponse])
+async def get_message_replies(
+    message_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Get all replies to a specific message.
+    Used for navigating nested chat threads.
+    """
+    result = await db.execute(
+        select(Message)
+        .where(Message.parent_id == message_id, Message.user_id == current_user.id)
+        .order_by(Message.timestamp.asc())
+    )
+    replies = result.scalars().all()
+    
+    if not replies:
+        # Check if the parent message actually exists to return 404 vs empty list
+        parent_result = await db.execute(
+            select(Message).where(Message.id == message_id, Message.user_id == current_user.id)
+        )
+        if not parent_result.scalar_one_or_none():
+            raise HTTPException(status_code=404, detail="Message not found")
+            
+    return [MessageResponse.model_validate(reply) for reply in replies]

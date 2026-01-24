@@ -27,9 +27,16 @@ class Message(Base):
     
     # Optional scene/context tag for future features
     scene_tag: Mapped[str] = mapped_column(String, nullable=True)
+
+    # Nested Chat / Replies
+    parent_id: Mapped[int] = mapped_column(Integer, ForeignKey("messages.id"), nullable=True, index=True)
     
-    # Relationship
+    # Relationships
     user: Mapped["User"] = relationship("User", back_populates="messages")
     
+    # Self-referential relationship for threading
+    parent: Mapped["Message"] = relationship("Message", remote_side=[id], back_populates="replies")
+    replies: Mapped[list["Message"]] = relationship("Message", back_populates="parent", cascade="all, delete-orphan")
+    
     def __repr__(self) -> str:
-        return f"<Message(id={self.id}, sender={self.sender}, timestamp={self.timestamp})>"
+        return f"<Message(id={self.id}, sender={self.sender}, parent_id={self.parent_id}, timestamp={self.timestamp})>"

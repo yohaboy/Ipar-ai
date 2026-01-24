@@ -1,12 +1,13 @@
 """Chat message schemas."""
 from datetime import datetime
 from pydantic import BaseModel, Field
-from typing import List
+from typing import List, Optional
 
 
 class MessageCreate(BaseModel):
     """Message creation request schema."""
     content: str = Field(..., min_length=1, max_length=2000)
+    parent_id: Optional[int] = None
 
 
 class MessageResponse(BaseModel):
@@ -15,6 +16,7 @@ class MessageResponse(BaseModel):
     sender: str
     content: str
     timestamp: datetime
+    parent_id: Optional[int] = None
     
     model_config = {"from_attributes": True}
 
@@ -31,3 +33,11 @@ class ChatHistoryResponse(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+class ThreadResponse(BaseModel):
+    """Response for a specific message thread."""
+    root_message: MessageResponse
+    replies: List[MessageResponse]
+    
+    model_config = {"from_attributes": True}

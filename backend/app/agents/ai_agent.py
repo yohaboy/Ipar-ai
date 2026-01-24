@@ -30,6 +30,7 @@ class AIAgent:
         ai_profile: Dict,
         user_memory: Dict,
         conversation_history: Optional[List[Dict]] = None,
+        parent_message: Optional[str] = None,
     ) -> str:
         """
         Generate AI response based on user message and context.
@@ -68,6 +69,14 @@ class AIAgent:
                     role = "user" if msg["sender"] == "user" else "assistant"
                     messages.append({"role": role, "content": msg["content"]})
             
+            # Add parent message context if this is a reply
+            # We add it as a system note or just immediate context before the user message
+            if parent_message:
+                messages.append({
+                    "role": "system", 
+                    "content": f"[CONTEXT] The user is replying specifically to this message of yours: '{parent_message}'. Address this directly in your response."
+                })
+            
             # Add current user message
             messages.append({"role": "user", "content": user_message})
             
@@ -101,8 +110,8 @@ class AIAgent:
                     retry_codes = ["429", "404", "400", "402", "rate limit", "not found", "bad request", "payment"]
                     
                     if any(code in error_str for code in retry_codes):
-                        logger.warning(f"Model {current_model} failed (Attempt {attempt+1}/{max_retries}) with: {str(e)}. Rotating...")
-                        model_manager.rotate_model()
+                        logger.warning(f"Model {current_model} failed (Attempt {attempt+1}/{max_retries}) with: {str(e)}. Marking unhealthy...")
+                        model_manager.report_failure(current_model)
                         continue
                     else:
                         # Non-model related errors (e.g. invalid API key) should fail immediately

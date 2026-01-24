@@ -1,19 +1,20 @@
 /**
  * Main chat container component
  */
-import React, { useEffect, useRef } from 'react';
+import * as React from 'react';
+import { useEffect, useRef } from 'react';
 import { useChatStore } from '../../store/chatStore';
 import { MessageBubble } from './MessageBubble';
 import { TypingIndicator } from './TypingIndicator';
 import { MessageInput } from './MessageInput';
 import { OnlineStatus } from './OnlineStatus';
-import { chatApi } from '../../api/chat';
+import { chatApi, Message } from '../../api/chat';
 
 interface ChatContainerProps {
     aiName: string;
 }
 
-export const ChatContainer: React.FC<ChatContainerProps> = ({ aiName }) => {
+export const ChatContainer: React.FC<ChatContainerProps> = ({ aiName }: ChatContainerProps) => {
     const { messages, isTyping, addMessages, setTyping } = useChatStore();
     const messagesEndRef = useRef<HTMLDivElement>(null);
 

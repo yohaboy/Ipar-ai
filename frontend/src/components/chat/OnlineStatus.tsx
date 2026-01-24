@@ -1,27 +1,34 @@
 /**
  * Online status component
  */
-import React from 'react';
+import * as React from 'react';
+import { Search, MoreVertical, Phone, Video } from 'lucide-react';
 
 interface OnlineStatusProps {
     aiName: string;
-    isOnline?: boolean;
+    isOnline: boolean;
 }
 
-export const OnlineStatus: React.FC<OnlineStatusProps> = ({ aiName, isOnline = true }) => {
+export const OnlineStatus: React.FC<OnlineStatusProps> = ({ aiName, isOnline }: OnlineStatusProps) => {
     return (
-        <div className="flex items-center gap-3 p-4 bg-gray-800 border-b border-gray-700">
-            <div className="relative">
-                <div className="w-10 h-10 bg-gradient-to-br from-primary-500 to-primary-700 rounded-full flex items-center justify-center text-white font-semibold">
-                    {aiName.charAt(0).toUpperCase()}
+        <div className="h-16 bg-telegram-sidebar/80 backdrop-blur-md border-b border-white/5 flex items-center justify-between px-4 sticky top-0 z-10">
+            <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-full bg-telegram-accent flex items-center justify-center text-white font-bold">
+                    {aiName[0]}
                 </div>
-                {isOnline && (
-                    <div className="absolute bottom-0 right-0 w-3 h-3 bg-green-500 border-2 border-gray-800 rounded-full"></div>
-                )}
+                <div className="flex flex-col">
+                    <h2 className="text-[15px] font-semibold text-white leading-tight">{aiName}</h2>
+                    <span className="text-[13px] text-telegram-accent leading-tight">
+                        {isOnline ? 'online' : 'last seen recently'}
+                    </span>
+                </div>
             </div>
-            <div>
-                <h3 className="text-white font-medium">{aiName}</h3>
-                <p className="text-sm text-gray-400">{isOnline ? 'Online' : 'Offline'}</p>
+
+            <div className="flex items-center gap-4 text-gray-400">
+                <Search size={21} className="cursor-pointer hover:text-white transition-colors" />
+                <Phone size={21} className="cursor-pointer hover:text-white transition-colors" />
+                <Video size={22} className="cursor-pointer hover:text-white transition-colors" />
+                <MoreVertical size={21} className="cursor-pointer hover:text-white transition-colors" />
             </div>
         </div>
     );

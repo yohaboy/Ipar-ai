@@ -1,20 +1,15 @@
-/**
- * Chat page
- */
-import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import * as React from 'react';
+import { useEffect, useState } from 'react';
+import { Sidebar } from '../components/chat/Sidebar';
 import { ChatContainer } from '../components/chat/ChatContainer';
 import { chatApi } from '../api/chat';
 import { profileApi } from '../api/profile';
 import { useChatStore } from '../store/chatStore';
 import { useProfileStore } from '../store/profileStore';
-import { useAuthStore } from '../store/authStore';
 
 export const ChatPage: React.FC = () => {
-    const navigate = useNavigate();
     const { setMessages } = useChatStore();
     const { aiProfile, setAIProfile } = useProfileStore();
-    const { logout } = useAuthStore();
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {
@@ -39,32 +34,21 @@ export const ChatPage: React.FC = () => {
 
     if (loading) {
         return (
-            <div className="min-h-screen bg-gray-900 flex items-center justify-center">
-                <div className="text-white text-xl">Loading...</div>
+            <div className="h-screen w-full bg-telegram-bg flex items-center justify-center">
+                <div className="flex flex-col items-center gap-4 animate-pulse">
+                    <div className="w-12 h-12 border-4 border-telegram-accent border-t-transparent rounded-full animate-spin"></div>
+                    <div className="text-white font-medium">Connecting to Lauren...</div>
+                </div>
             </div>
         );
     }
 
     return (
-        <div className="relative">
-            <div className="absolute top-4 right-4 z-10 flex gap-2">
-                <button
-                    onClick={() => navigate('/profile')}
-                    className="bg-gray-700 hover:bg-gray-600 text-white px-4 py-2 rounded-lg transition-colors"
-                >
-                    Profile
-                </button>
-                <button
-                    onClick={() => {
-                        logout();
-                        navigate('/login');
-                    }}
-                    className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg transition-colors"
-                >
-                    Logout
-                </button>
+        <div className="flex h-screen w-full bg-telegram-bg overflow-hidden relative">
+            <Sidebar currentChatName={aiProfile?.name || 'Lauren'} />
+            <div className="flex-1 h-full shadow-2xl relative z-10 border-l border-white/5">
+                <ChatContainer aiName={aiProfile?.name || 'Lauren'} />
             </div>
-            <ChatContainer aiName={aiProfile?.name || 'AI'} />
         </div>
     );
 };

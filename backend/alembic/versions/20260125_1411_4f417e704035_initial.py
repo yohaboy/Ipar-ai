@@ -1,8 +1,8 @@
-"""Initial schema
+"""initial
 
-Revision ID: 40986d9941ec
+Revision ID: 4f417e704035
 Revises: 
-Create Date: 2026-01-24 14:00:55.879879
+Create Date: 2026-01-25 14:11:53.544315
 
 """
 from typing import Sequence, Union
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = '40986d9941ec'
+revision: str = '4f417e704035'
 down_revision: Union[str, None] = None
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
@@ -59,10 +59,13 @@ def upgrade() -> None:
     sa.Column('content', sa.Text(), nullable=False),
     sa.Column('timestamp', sa.DateTime(), nullable=False),
     sa.Column('scene_tag', sa.String(), nullable=True),
+    sa.Column('parent_id', sa.Integer(), nullable=True),
+    sa.ForeignKeyConstraint(['parent_id'], ['messages.id'], ),
     sa.ForeignKeyConstraint(['user_id'], ['users.id'], ),
     sa.PrimaryKeyConstraint('id')
     )
     op.create_index(op.f('ix_messages_id'), 'messages', ['id'], unique=False)
+    op.create_index(op.f('ix_messages_parent_id'), 'messages', ['parent_id'], unique=False)
     op.create_index(op.f('ix_messages_timestamp'), 'messages', ['timestamp'], unique=False)
     op.create_index(op.f('ix_messages_user_id'), 'messages', ['user_id'], unique=False)
     op.create_table('user_memory',
@@ -95,6 +98,7 @@ def downgrade() -> None:
     op.drop_table('user_memory')
     op.drop_index(op.f('ix_messages_user_id'), table_name='messages')
     op.drop_index(op.f('ix_messages_timestamp'), table_name='messages')
+    op.drop_index(op.f('ix_messages_parent_id'), table_name='messages')
     op.drop_index(op.f('ix_messages_id'), table_name='messages')
     op.drop_table('messages')
     op.drop_index(op.f('ix_ai_profiles_id'), table_name='ai_profiles')

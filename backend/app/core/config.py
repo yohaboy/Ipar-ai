@@ -27,20 +27,13 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 10080  # 7 days
     
     # AI Provider
-    OPENAI_API_KEY: str = ""
-    OPENAI_MODEL: str = "gpt-4-turbo-preview"
-    OPENAI_BASE_URL: str = "https://api.openai.com/v1"
-    OPENAI_MODEL_FALLBACKS: List[str] = [
-        "google/gemma-3-4b-instruct:free",
-        "meta-llama/llama-3.2-3b-instruct:free",
-        "mistralai/mistral-small-3.1-24b:free",
-        "nvidia/nemotron-3-nano-30b:free",
-        "qwen/qwen-3-235b-a22b:free",
-        "deepseek/deepseek-r1-0528:free",
-        "xiaomi/mimo-v2-flash:free",
-        "meta-llama/llama-3.1-405b-instruct:free",
-        "meta-llama/llama-3.3-70b-instruct:free",
-        "google/gemini-2.0-flash-exp:free"
+    # AI Provider
+    GEMINI_API_KEY: str = ""
+    GEMINI_MODEL: str = "gemini-1.5-flash"
+    GEMINI_MODEL_FALLBACKS: List[str] = [
+        "gemini-1.5-pro",
+        "gemini-2.0-flash-exp",
+        "gemini-1.0-pro"
     ]
     
     # API Configuration

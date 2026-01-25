@@ -14,10 +14,10 @@ class ModelManager:
     def __init__(self):
         # Build the model list from config
         self.models: List[str] = []
-        if settings.OPENAI_MODEL:
-            self.models.append(settings.OPENAI_MODEL)
+        if settings.GEMINI_MODEL:
+            self.models.append(settings.GEMINI_MODEL)
             
-        for fallback in settings.OPENAI_MODEL_FALLBACKS:
+        for fallback in settings.GEMINI_MODEL_FALLBACKS:
             if fallback not in self.models:
                 self.models.append(fallback)
         

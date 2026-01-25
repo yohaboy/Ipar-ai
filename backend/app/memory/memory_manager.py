@@ -3,7 +3,7 @@ Memory management system.
 Extracts and updates user preferences from conversations.
 """
 from typing import Dict, List
-import openai
+import google.generativeai as genai
 import json
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -16,11 +16,8 @@ class MemoryManager:
     """Manages incremental learning and memory updates."""
     
     def __init__(self):
-        """Initialize memory manager with OpenAI client."""
-        self.client = openai.AsyncOpenAI(
-            api_key=settings.OPENAI_API_KEY,
-            base_url=settings.OPENAI_BASE_URL
-        )
+        """Initialize memory manager with Gemini client."""
+        genai.configure(api_key=settings.GEMINI_API_KEY)
     
     async def extract_user_info(
         self,
@@ -61,22 +58,27 @@ If no new information, return empty objects. Be conservative - only extract clea
                 current_model = model_manager.get_current_model()
                 try:
                     logger.info(f"Extracting user info using {current_model}")
-                    response = await self.client.chat.completions.create(
-                        model=current_model,
-                        messages=[
-                            {"role": "system", "content": "You are a precise information extraction assistant. Return only valid JSON."},
-                            {"role": "user", "content": extraction_prompt}
-                        ],
-                        temperature=0.3,
-                        max_tokens=200,
+                    
+                    model = genai.GenerativeModel(
+                        model_name=current_model,
+                        system_instruction="You are a precise information extraction assistant. Return only valid JSON."
                     )
                     
-                    content = response.choices[0].message.content.strip()
-                    # Basic markdown cleaner if model returns ```json ... ```
-                    if content.startswith("```"):
-                        content = content.split("```")[1]
-                        if content.startswith("json"):
-                            content = content[4:].strip()
+                    response = await model.generate_content_async(
+                        extraction_prompt,
+                        generation_config=genai.types.GenerationConfig(
+                            temperature=0.3,
+                            max_output_tokens=200,
+                            response_mime_type="application/json"
+                        )
+                    )
+                    
+                    content = response.text.strip()
+                    # Gemini usually returns raw JSON with that mime type, but check for markdown just in case
+                    if content.startswith("```json"):
+                        content = content.replace("```json", "").replace("```", "")
+                    elif content.startswith("```"):
+                         content = content.replace("```", "")
                             
                     extracted = json.loads(content)
                     break # Success!
@@ -84,11 +86,11 @@ If no new information, return empty objects. Be conservative - only extract clea
                 except Exception as e:
                     last_error = e
                     error_str = str(e).lower()
-                    retry_codes = ["429", "404", "400", "402", "rate limit", "not found", "bad request", "payment"]
+                    retry_codes = ["429", "404", "503", "resource exhausted", "quota", "overloaded", "timeout"]
                     
                     if any(code in error_str for code in retry_codes):
-                        logger.warning(f"Model {current_model} failed during extraction (Attempt {attempt+1}/{max_retries}) with: {str(e)}. Rotating...")
-                        model_manager.rotate_model()
+                        logger.warning(f"Model {current_model} failed during extraction (Attempt {attempt+1}/{max_retries}) with: {str(e)}. Marking unhealthy...")
+                        model_manager.report_failure(current_model)
                         continue
                     else:
                         raise e

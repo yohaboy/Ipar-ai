@@ -1,9 +1,9 @@
 """
 Core AI Agent service.
-Orchestrates AI responses using OpenAI, manages prompts, and enforces safety rules.
+Orchestrates AI responses using Google Gemini, manages prompts, and enforces safety rules.
 """
 from typing import Dict, List, Optional
-import openai
+import google.generativeai as genai
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.agents.prompt_builder import PromptBuilder
@@ -17,12 +17,8 @@ class AIAgent:
     """Main AI agent for generating responses."""
     
     def __init__(self):
-        """Initialize AI agent with OpenAI client."""
-        self.client = openai.AsyncOpenAI(
-            api_key=settings.OPENAI_API_KEY,
-            base_url=settings.OPENAI_BASE_URL
-        )
-        self.model = settings.OPENAI_MODEL
+        """Initialize AI agent with Gemini client."""
+        genai.configure(api_key=settings.GEMINI_API_KEY)
     
     async def generate_response(
         self,
@@ -60,28 +56,28 @@ class AIAgent:
             )
             system_prompt += f"\n\nCONTENT MODERATION: {content_warning}"
             
-            # Build messages for API call
-            messages = [{"role": "system", "content": system_prompt}]
+            # Build chat history for Gemini
+            # Gemini format: [{'role': 'user'|'model', 'parts': ['message...']}]
+            chat_history = []
             
             # Add conversation history (last 10 messages for context)
             if conversation_history:
                 for msg in conversation_history[-10:]:
-                    role = "user" if msg["sender"] == "user" else "assistant"
-                    messages.append({"role": role, "content": msg["content"]})
+                    role = "user" if msg["sender"] == "user" else "model"
+                    # Ensure content is a list of parts
+                    chat_history.append({"role": role, "parts": [msg["content"]]})
             
             # Add parent message context if this is a reply
-            # We add it as a system note or just immediate context before the user message
             if parent_message:
-                messages.append({
-                    "role": "system", 
-                    "content": f"[CONTEXT] The user is replying specifically to this message of yours: '{parent_message}'. Address this directly in your response."
+                chat_history.append({
+                    "role": "user", 
+                    "parts": [f"[CONTEXT] The user is replying specifically to this message of yours: '{parent_message}'. Address this directly in your response."]
                 })
             
             # Add current user message
-            messages.append({"role": "user", "content": user_message})
+            chat_history.append({"role": "user", "parts": [user_message]})
             
-            # Try calling OpenAI API with rotation on rate limit
-            # Retry through the entire list of models if needed
+            # Try calling Gemini API with rotation on rate limit
             max_retries = len(model_manager.models)
             last_error = None
             
@@ -90,31 +86,47 @@ class AIAgent:
                 try:
                     logger.info(f"Generating AI response using {current_model} (Relationship: {relationship_stage})")
                     
-                    response = await self.client.chat.completions.create(
-                        model=current_model,
-                        messages=messages,
-                        temperature=0.8,
-                        max_tokens=150,
-                        presence_penalty=0.6,
-                        frequency_penalty=0.3,
+                    model = genai.GenerativeModel(
+                        model_name=current_model,
+                        system_instruction=system_prompt
                     )
                     
-                    ai_response = response.choices[0].message.content.strip()
+                    # Use a permissive safety config to avoid blocking conversational nuances
+                    # Adjust thresholds as necessary for your use case
+                    safety_settings = [
+                        {"category": "HARM_CATEGORY_HARASSMENT", "threshold": "BLOCK_ONLY_HIGH"},
+                        {"category": "HARM_CATEGORY_HATE_SPEECH", "threshold": "BLOCK_ONLY_HIGH"},
+                        {"category": "HARM_CATEGORY_SEXUALLY_EXPLICIT", "threshold": "BLOCK_ONLY_HIGH"},
+                        {"category": "HARM_CATEGORY_DANGEROUS_CONTENT", "threshold": "BLOCK_ONLY_HIGH"},
+                    ]
+
+                    response = await model.generate_content_async(
+                        chat_history,
+                        generation_config=genai.types.GenerationConfig(
+                            temperature=0.8,
+                            max_output_tokens=150,
+                        ),
+                        safety_settings=safety_settings
+                    )
+                    
+                    ai_response = response.text.strip()
                     logger.info(f"AI response generated successfully using {current_model}")
                     return ai_response
 
                 except Exception as e:
                     last_error = e
-                    # Check for rate limit (429), endpoint missing (404), invalid model (400), or provider limit (402)
                     error_str = str(e).lower()
-                    retry_codes = ["429", "404", "400", "402", "rate limit", "not found", "bad request", "payment"]
+                    
+                    # Check for rate limit (ResourceExhausted) or other retriable errors
+                    retry_codes = ["429", "404", "503", "resource exhausted", "quota", "overloaded", "timeout"]
                     
                     if any(code in error_str for code in retry_codes):
                         logger.warning(f"Model {current_model} failed (Attempt {attempt+1}/{max_retries}) with: {str(e)}. Marking unhealthy...")
                         model_manager.report_failure(current_model)
                         continue
                     else:
-                        # Non-model related errors (e.g. invalid API key) should fail immediately
+                        # Non-model related errors should fail immediately
+                        logger.error(f"Non-retriable error with {current_model}: {str(e)}")
                         raise e
 
             # If we reach here, we exhausted all models

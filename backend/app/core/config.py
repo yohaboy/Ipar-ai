@@ -27,13 +27,12 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 10080  # 7 days
     
     # AI Provider
-    # AI Provider
-    GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-1.5-flash"
-    GEMINI_MODEL_FALLBACKS: List[str] = [
-        "gemini-1.5-pro",
-        "gemini-2.0-flash-exp",
-        "gemini-1.0-pro"
+    GROK_API_KEY: str = ""
+    GROK_MODEL: str = "grok-2-1212"
+    GROK_BASE_URL: str = "https://api.x.ai/v1"
+    GROK_MODEL_FALLBACKS: List[str] = [
+        "grok-2-vision-1212",
+        "grok-beta"
     ]
     
     # API Configuration

@@ -14,10 +14,10 @@ class ModelManager:
     def __init__(self):
         # Build the model list from config
         self.models: List[str] = []
-        if settings.GEMINI_MODEL:
-            self.models.append(settings.GEMINI_MODEL)
+        if settings.GROK_MODEL:
+            self.models.append(settings.GROK_MODEL)
             
-        for fallback in settings.GEMINI_MODEL_FALLBACKS:
+        for fallback in settings.GROK_MODEL_FALLBACKS:
             if fallback not in self.models:
                 self.models.append(fallback)
         

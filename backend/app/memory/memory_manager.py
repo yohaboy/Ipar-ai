@@ -1,9 +1,9 @@
 """
 Memory management system.
-Extracts and updates user preferences from conversations.
+Extracts and updates user preferences from conversations using Grok (xAI).
 """
 from typing import Dict, List
-import google.generativeai as genai
+import openai
 import json
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -16,8 +16,11 @@ class MemoryManager:
     """Manages incremental learning and memory updates."""
     
     def __init__(self):
-        """Initialize memory manager with Gemini client."""
-        genai.configure(api_key=settings.GEMINI_API_KEY)
+        """Initialize memory manager with Grok (xAI) client."""
+        self.client = openai.AsyncOpenAI(
+            api_key=settings.GROK_API_KEY,
+            base_url=settings.GROK_BASE_URL
+        )
     
     async def extract_user_info(
         self,
@@ -49,7 +52,6 @@ Extract ONLY new information. Return in JSON format:
 If no new information, return empty objects. Be conservative - only extract clear, explicit information."""
 
             # Try calling AI with rotation logic
-            # Retry through the entire list of models if needed
             max_retries = len(model_manager.models)
             last_error = None
             extracted = None
@@ -59,26 +61,25 @@ If no new information, return empty objects. Be conservative - only extract clea
                 try:
                     logger.info(f"Extracting user info using {current_model}")
                     
-                    model = genai.GenerativeModel(
-                        model_name=current_model,
-                        system_instruction="You are a precise information extraction assistant. Return only valid JSON."
+                    response = await self.client.chat.completions.create(
+                        model=current_model,
+                        messages=[
+                            {"role": "system", "content": "You are a precise information extraction assistant. Return only valid JSON."},
+                            {"role": "user", "content": extraction_prompt}
+                        ],
+                        temperature=0.3,
+                        max_tokens=200,
+                        # Grok-2 supports json_object, grok-beta might not. 
+                        # We'll rely on the prompt and parsing.
                     )
                     
-                    response = await model.generate_content_async(
-                        extraction_prompt,
-                        generation_config=genai.types.GenerationConfig(
-                            temperature=0.3,
-                            max_output_tokens=200,
-                            response_mime_type="application/json"
-                        )
-                    )
-                    
-                    content = response.text.strip()
-                    # Gemini usually returns raw JSON with that mime type, but check for markdown just in case
-                    if content.startswith("```json"):
-                        content = content.replace("```json", "").replace("```", "")
-                    elif content.startswith("```"):
-                         content = content.replace("```", "")
+                    content = response.choices[0].message.content.strip()
+                    # Basic markdown cleaner if model returns ```json ... ```
+                    if content.startswith("```"):
+                        if "json" in content[:10]:
+                            content = content.split("```")[1].replace("json", "", 1).strip()
+                        else:
+                            content = content.split("```")[1].strip()
                             
                     extracted = json.loads(content)
                     break # Success!
@@ -86,7 +87,7 @@ If no new information, return empty objects. Be conservative - only extract clea
                 except Exception as e:
                     last_error = e
                     error_str = str(e).lower()
-                    retry_codes = ["429", "404", "503", "resource exhausted", "quota", "overloaded", "timeout"]
+                    retry_codes = ["429", "503", "404", "rate limit", "overloaded", "timeout"]
                     
                     if any(code in error_str for code in retry_codes):
                         logger.warning(f"Model {current_model} failed during extraction (Attempt {attempt+1}/{max_retries}) with: {str(e)}. Marking unhealthy...")

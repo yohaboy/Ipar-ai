@@ -1,9 +1,9 @@
 """
 Core AI Agent service.
-Orchestrates AI responses using Google Gemini, manages prompts, and enforces safety rules.
+Orchestrates AI responses using Grok (xAI), manages prompts, and enforces safety rules.
 """
 from typing import Dict, List, Optional
-import google.generativeai as genai
+import openai
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.agents.prompt_builder import PromptBuilder
@@ -17,8 +17,11 @@ class AIAgent:
     """Main AI agent for generating responses."""
     
     def __init__(self):
-        """Initialize AI agent with Gemini client."""
-        genai.configure(api_key=settings.GEMINI_API_KEY)
+        """Initialize AI agent with Grok (xAI) client via OpenAI SDK."""
+        self.client = openai.AsyncOpenAI(
+            api_key=settings.GROK_API_KEY,
+            base_url=settings.GROK_BASE_URL
+        )
     
     async def generate_response(
         self,
@@ -56,28 +59,26 @@ class AIAgent:
             )
             system_prompt += f"\n\nCONTENT MODERATION: {content_warning}"
             
-            # Build chat history for Gemini
-            # Gemini format: [{'role': 'user'|'model', 'parts': ['message...']}]
-            chat_history = []
+            # Build messages for API call
+            messages = [{"role": "system", "content": system_prompt}]
             
             # Add conversation history (last 10 messages for context)
             if conversation_history:
                 for msg in conversation_history[-10:]:
-                    role = "user" if msg["sender"] == "user" else "model"
-                    # Ensure content is a list of parts
-                    chat_history.append({"role": role, "parts": [msg["content"]]})
+                    role = "user" if msg["sender"] == "user" else "assistant"
+                    messages.append({"role": role, "content": msg["content"]})
             
             # Add parent message context if this is a reply
             if parent_message:
-                chat_history.append({
-                    "role": "user", 
-                    "parts": [f"[CONTEXT] The user is replying specifically to this message of yours: '{parent_message}'. Address this directly in your response."]
+                messages.append({
+                    "role": "system", 
+                    "content": f"[CONTEXT] The user is replying specifically to this message of yours: '{parent_message}'. Address this directly in your response."
                 })
             
             # Add current user message
-            chat_history.append({"role": "user", "parts": [user_message]})
+            messages.append({"role": "user", "content": user_message})
             
-            # Try calling Gemini API with rotation on rate limit
+            # Try calling API with rotation on rate limit
             max_retries = len(model_manager.models)
             last_error = None
             
@@ -86,30 +87,14 @@ class AIAgent:
                 try:
                     logger.info(f"Generating AI response using {current_model} (Relationship: {relationship_stage})")
                     
-                    model = genai.GenerativeModel(
-                        model_name=current_model,
-                        system_instruction=system_prompt
+                    response = await self.client.chat.completions.create(
+                        model=current_model,
+                        messages=messages,
+                        temperature=0.8,
+                        max_tokens=150,
                     )
                     
-                    # Use a permissive safety config to avoid blocking conversational nuances
-                    # Adjust thresholds as necessary for your use case
-                    safety_settings = [
-                        {"category": "HARM_CATEGORY_HARASSMENT", "threshold": "BLOCK_ONLY_HIGH"},
-                        {"category": "HARM_CATEGORY_HATE_SPEECH", "threshold": "BLOCK_ONLY_HIGH"},
-                        {"category": "HARM_CATEGORY_SEXUALLY_EXPLICIT", "threshold": "BLOCK_ONLY_HIGH"},
-                        {"category": "HARM_CATEGORY_DANGEROUS_CONTENT", "threshold": "BLOCK_ONLY_HIGH"},
-                    ]
-
-                    response = await model.generate_content_async(
-                        chat_history,
-                        generation_config=genai.types.GenerationConfig(
-                            temperature=0.8,
-                            max_output_tokens=150,
-                        ),
-                        safety_settings=safety_settings
-                    )
-                    
-                    ai_response = response.text.strip()
+                    ai_response = response.choices[0].message.content.strip()
                     logger.info(f"AI response generated successfully using {current_model}")
                     return ai_response
 
@@ -117,8 +102,8 @@ class AIAgent:
                     last_error = e
                     error_str = str(e).lower()
                     
-                    # Check for rate limit (ResourceExhausted) or other retriable errors
-                    retry_codes = ["429", "404", "503", "resource exhausted", "quota", "overloaded", "timeout"]
+                    # xAI / OpenAI error codes
+                    retry_codes = ["429", "503", "404", "rate limit", "overloaded", "timeout"]
                     
                     if any(code in error_str for code in retry_codes):
                         logger.warning(f"Model {current_model} failed (Attempt {attempt+1}/{max_retries}) with: {str(e)}. Marking unhealthy...")

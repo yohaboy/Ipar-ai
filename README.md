@@ -5,6 +5,11 @@ A production-ready, scalable AI partner chatbot platform with realistic human be
 ## 🌟 Features
 
 ### Core Functionality
+- **Telegram/WhatsApp-Style Chat System**: Multi-chat support with real-time messaging
+- **AI Agent Replica Clones**: Create multiple independent instances of AI agents
+- **Real-Time Communication**: WebSocket support for instant message delivery
+- **Presence System**: Online/offline status with "last seen" timestamps
+- **Efficient Pagination**: Optimized message fetching with caching
 - **Realistic AI Behavior**: AI starts as a stranger and evolves naturally over time
 - **Relationship Evolution**: Gradual progression from stranger → acquaintance → friend → close friend → partner
 - **Age-Based Personalities**: AI adapts communication style based on age (Gen Z, Millennial, Mature)
@@ -23,7 +28,8 @@ A production-ready, scalable AI partner chatbot platform with realistic human be
 - Python 3.11+
 - Node.js 18+
 - PostgreSQL 15+ (or use Docker)
-- OpenAI API key
+- Redis (optional, for caching)
+- OpenAI API key (or Grok API key)
 
 ## 🚀 Quick Start
 
@@ -118,14 +124,34 @@ Once the backend is running, visit:
 - `POST /api/v1/auth/register` - Register with age validation
 - `POST /api/v1/auth/login` - Login and get JWT token
 
-#### Chat
+#### Chat (Legacy - Single User)
 - `POST /api/v1/chat/message` - Send message and get AI response
 - `GET /api/v1/chat/history` - Get paginated chat history
+
+#### Multi-Chat System (New)
+- `POST /api/v1/chats` - Create a new chat room
+- `GET /api/v1/chats` - List user's chats
+- `GET /api/v1/chats/{id}/messages` - Get paginated messages
+- `POST /api/v1/chats/{id}/messages` - Send message in chat
+- `WS /api/v1/ws` - WebSocket for real-time updates
+
+#### AI Agents & Clones
+- `POST /api/v1/agents` - Create base AI agent
+- `GET /api/v1/agents` - List all agents
+- `POST /api/v1/agents/{id}/clones` - Create agent clone
+- `GET /api/v1/agents/{id}/clones` - List agent clones
+- `PATCH /api/v1/agents/clones/{id}/presence` - Update online/offline status
 
 #### Profile
 - `GET /api/v1/ai/profile` - Get AI personality profile
 - `GET /api/v1/user/memory` - View what AI has learned about you
 - `GET /api/v1/user/last-seen` - Get last seen status
+
+## 📖 Documentation
+
+- **[Quick Start Guide](QUICKSTART.md)** - Get up and running in 5 minutes
+- **[Chat System Documentation](CHAT_SYSTEM_DOCUMENTATION.md)** - Complete architecture guide
+- **[Implementation Summary](IMPLEMENTATION_SUMMARY.md)** - Feature overview and checklist
 
 ## 🏗️ Architecture
 

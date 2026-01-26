@@ -128,3 +128,41 @@ async def get_current_user(
             detail="Could not validate credentials",
             headers={"WWW-Authenticate": "Bearer"},
         )
+
+
+async def get_current_user_ws(token: str, db: AsyncSession) -> User:
+    """
+    Get current user from WebSocket token (query parameter).
+    Similar to get_current_user but for WebSocket connections.
+    """
+    try:
+        payload = decode_access_token(token)
+        user_id_sub = payload.get("sub")
+        
+        if user_id_sub is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Could not validate credentials",
+            )
+        
+        user_id = int(user_id_sub)
+        
+        # Fetch user from database
+        result = await db.execute(select(User).where(User.id == user_id))
+        user = result.scalar_one_or_none()
+        
+        if user is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="User not found",
+            )
+        
+        return user
+    except Exception as e:
+        logger = get_logger(__name__)
+        logger.error(f"WebSocket authentication failed: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not validate credentials",
+        )
+

@@ -23,6 +23,7 @@ class User(Base):
     ai_profile: Mapped["AIProfile"] = relationship("AIProfile", back_populates="user", uselist=False)
     user_memory: Mapped["UserMemory"] = relationship("UserMemory", back_populates="user", uselist=False)
     messages: Mapped[list["Message"]] = relationship("Message", back_populates="user")
+    chat_participations: Mapped[list["ChatParticipant"]] = relationship("ChatParticipant", back_populates="user")
     
     # Age constraint (18+)
     __table_args__ = (

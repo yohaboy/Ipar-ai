@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/ai_partner_db"
     DATABASE_ECHO: bool = False
     
+    # Redis (optional - for caching presence and messages)
+    REDIS_URL: str = ""  # e.g., "redis://localhost:6379/0"
+    
     # JWT Authentication
     SECRET_KEY: str = "your-secret-key-change-this-in-production"
     ALGORITHM: str = "HS256"

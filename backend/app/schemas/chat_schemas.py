@@ -204,3 +204,7 @@ class PresenceNotification(BaseModel):
     clone_id: int
     is_online: bool
     last_seen: datetime
+
+
+# Rebuild models to resolve forward references
+ChatDetailResponse.model_rebuild()

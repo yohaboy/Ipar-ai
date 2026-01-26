@@ -1,37 +1,68 @@
+/// <reference types="vite/client" />
 /**
- * Chat API calls
+ * Redesigned API layer for the simplified Agent-centric backend.
  */
-import { apiClient } from './client';
+import axios from 'axios';
+
+const api = axios.create({
+    baseURL: import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1',
+});
+
+// Add auth token to requests
+api.interceptors.request.use((config) => {
+    const token = localStorage.getItem('access_token');
+    if (token) {
+        config.headers.Authorization = `Bearer ${token}`;
+    }
+    return config;
+});
+
+export interface Agent {
+    id: number;
+    name: string;
+    gender: string;
+    description: string;
+    age: number;
+    is_online: boolean;
+    last_seen: string;
+}
+
+export interface Chat {
+    id: number;
+    chat_type: 'personal' | 'group';
+    title: string;
+    last_message_at: string;
+    participant_count: number;
+    is_active: boolean;
+}
 
 export interface Message {
     id: number;
-    sender: 'user' | 'ai';
+    chat_id: number;
+    sender_type: 'user' | 'agent';
+    sender_name: string;
+    sender_agent_id?: number;
     content: string;
     timestamp: string;
+    is_read: boolean;
 }
 
-export interface ChatResponse {
-    user_message: Message;
-    ai_message: Message;
-}
-
-export interface ChatHistoryResponse {
-    messages: Message[];
-    total: number;
-    page: number;
-    page_size: number;
-}
-
-export const chatApi = {
-    sendMessage: async (content: string): Promise<ChatResponse> => {
-        const response = await apiClient.post<ChatResponse>('/chat/message', { content });
-        return response.data;
-    },
-
-    getHistory: async (page: number = 1, pageSize: number = 50): Promise<ChatHistoryResponse> => {
-        const response = await apiClient.get<ChatHistoryResponse>('/chat/history', {
-            params: { page, page_size: pageSize },
-        });
-        return response.data;
-    },
+export const agentsApi = {
+    getStarters: () => api.get<Agent[]>('/agents/starters'),
+    getAll: () => api.get<Agent[]>('/agents'),
+    getMy: () => api.get<Agent[]>('/agents/my'),
+    addToMy: (agentId: number) => api.post<Agent>(`/agents/my?agent_id=${agentId}`),
+    getPresence: (agentId: number) => api.get<{ is_online: boolean, status_text: string, last_seen: string }>(`/agents/${agentId}/presence`),
 };
+
+export const chatsApi = {
+    list: () => api.get<Chat[]>('/chats'),
+    getDetails: (chatId: number) => api.get<Chat & { participants: any[] }>(`/chats/${chatId}`),
+    getMessages: (chatId: number, limit = 50, offset = 0) =>
+        api.get<{ messages: Message[], total: number, has_more: boolean }>(`/chats/${chatId}/messages`, { params: { limit, offset } }),
+    sendMessage: (chatId: number, content: string) => api.post<Message>(`/chats/${chatId}/messages`, { content }),
+    getOrCreatePersonal: (agentId: number) => api.post<Chat>(`/chats/personal/${agentId}`),
+    createGroup: (agentIds: number[], title: string) => api.post<Chat>('/chats/group', { agent_ids: agentIds, title }),
+};
+
+export default api;

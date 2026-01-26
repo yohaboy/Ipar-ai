@@ -105,6 +105,9 @@ async def websocket_endpoint(
                         "data": {"message": "Unknown action or missing chat_id"}
                     })
             
+            except WebSocketDisconnect:
+                # Standard disconnect, let the outer block handle it
+                raise
             except json.JSONDecodeError:
                 await websocket.send_json({
                     "type": "error",
@@ -112,10 +115,13 @@ async def websocket_endpoint(
                 })
             except Exception as e:
                 logger.error(f"Error processing WebSocket message: {e}")
-                await websocket.send_json({
-                    "type": "error",
-                    "data": {"message": "Internal error"}
-                })
+                try:
+                    await websocket.send_json({
+                        "type": "error",
+                        "data": {"message": "Internal error"}
+                    })
+                except:
+                    pass
     
     except WebSocketDisconnect:
         logger.info(f"WebSocket disconnected for user {user_id}")

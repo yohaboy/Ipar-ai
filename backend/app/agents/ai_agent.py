@@ -65,7 +65,7 @@ class AIAgent:
             # Add conversation history (last 10 messages for context)
             if conversation_history:
                 for msg in conversation_history[-10:]:
-                    role = "user" if msg["sender"] == "user" else "assistant"
+                    role = msg.get("role", "assistant")
                     messages.append({"role": role, "content": msg["content"]})
             
             # Add parent message context if this is a reply
@@ -115,12 +115,12 @@ class AIAgent:
                         raise e
 
             # If we reach here, we exhausted all models
-            logger.error(f"Exhausted ALL {max_retries} models. Last error: {str(last_error)}")
+            logger.error(f"Exhausted ALL {max_retries} models. Final attempt error: {str(last_error)}")
             return "Sorry, I'm having trouble thinking right now. Can you say that again?"
             
         except Exception as e:
-            logger.error(f"Unhandled error in AI agent: {str(e)}")
-            return "Sorry, I'm having trouble thinking right now. Can you say that again?"
+            logger.exception(f"CRITICAL: Unhandled error in AI agent: {str(e)}")
+            return "Sorry, I'm having trouble thinking right now. (Server Error)"
     
     async def check_for_age_joke(self, user_message: str) -> Optional[str]:
         """

@@ -1,95 +1,135 @@
+@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Plus+Jakarta+Sans:wght@200;300;400;500;600;700;800&display=swap');
 @import "tailwindcss";
 
 @theme {
-  --color-telegram-bg: #1c242f;
-  --color-telegram-sidebar: #17212b;
-  --color-telegram-message: #2b5278;
-  --color-telegram-message-other: #182533;
-  --color-telegram-hover: #202b36;
   --color-telegram-accent: #3390ec;
+  --color-telegram-bg: #0f172a;
+  --color-telegram-sidebar: #18222d;
 
-  --animate-bubble-in: bubble-in 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-  --animate-sidebar-in: sidebar-in 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  --font-sans: 'Outfit', 'Inter', ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+  --font-plus: 'Plus Jakarta Sans', sans-serif;
 
-  @keyframes bubble-in {
-    0% {
+  @keyframes fadeIn {
+    from {
+      opacity: 0;
+    }
+
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes zoomIn {
+    from {
+      opacity: 0;
       transform: scale(0.95);
-      opacity: 0;
     }
 
-    100% {
+    to {
+      opacity: 1;
       transform: scale(1);
-      opacity: 1;
     }
   }
 
-  @keyframes sidebar-in {
-    0% {
-      transform: translateX(-20px);
+  @keyframes slideInFromBottom {
+    from {
       opacity: 0;
+      transform: translateY(16px);
     }
 
-    100% {
-      transform: translateX(0);
+    to {
       opacity: 1;
+      transform: translateY(0);
     }
+  }
+
+  @keyframes slideInFromRight {
+    from {
+      opacity: 0;
+      transform: translateX(32px);
+    }
+
+    to {
+      opacity: 1;
+      transform: translateX(0);
+    }
+  }
+
+  @keyframes slideInFromLeft {
+    from {
+      opacity: 0;
+      transform: translateX(-32px);
+    }
+
+    to {
+      opacity: 1;
+      transform: translateX(0);
+    }
+  }
+
+  @keyframes shake {
+
+    10%,
+    90% {
+      transform: translate3d(-1px, 0, 0);
+    }
+
+    20%,
+    80% {
+      transform: translate3d(2px, 0, 0);
+    }
+
+    30%,
+    50%,
+    70% {
+      transform: translate3d(-4px, 0, 0);
+    }
+
+    40%,
+    60% {
+      transform: translate3d(4px, 0, 0);
+    }
+  }
+
+  --animate-fade-in: fadeIn 0.5s ease-out;
+  --animate-zoom-in: zoomIn 0.5s ease-out;
+  --animate-slide-in-bottom: slideInFromBottom 0.5s ease-out;
+  --animate-slide-in-right: slideInFromRight 0.5s ease-out;
+  --animate-slide-in-left: slideInFromLeft 0.5s ease-out;
+  --animate-shake: shake 0.5s cubic-bezier(.36, .07, .19, .97);
+}
+
+@layer base {
+  body {
+    @apply bg-telegram-bg text-slate-100 font-sans;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
   }
 }
 
-:root {
-  font-family: 'Inter', system-ui, Avenir, Helvetica, Arial, sans-serif;
-  line-height: 1.5;
-  font-weight: 400;
+@layer utilities {
 
-  color-scheme: dark;
-  color: #fff;
-  background-color: #1c242f;
+  /* Custom Scrollbar - Telegram Style */
+  .custom-scrollbar::-webkit-scrollbar {
+    width: 5px;
+  }
 
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-}
+  .custom-scrollbar::-webkit-scrollbar-track {
+    background: transparent;
+  }
 
-body {
-  margin: 0;
-  display: flex;
-  min-width: 320px;
-  min-height: 100vh;
-  background-color: #17212b;
-}
+  .custom-scrollbar::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.05);
+    border-radius: 10px;
+  }
 
-#root {
-  width: 100%;
-}
+  .custom-scrollbar:hover::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.1);
+  }
 
-/* Custom scrollbar */
-::-webkit-scrollbar {
-  width: 6px;
-}
-
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.2);
-  border-radius: 10px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.3);
-}
-
-.chat-bg {
-  background-image: url('https://telegram.org/img/t_desktop/bg.png');
-  background-repeat: repeat;
-  background-attachment: fixed;
-  opacity: 0.05;
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  pointer-events: none;
+  /* Chat Wallpaper Effect */
+  .chat-bg {
+    background-image: url("data:image/svg+xml,%3Csvg width='100' height='100' viewBox='0 0 100 100' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M11 18c3.866 0 7-3.134 7-7s-3.134-7-7-7-7 3.134-7 7 3.134 7 7 7zm48 25c3.866 0 7-3.134 7-7s-3.134-7-7-7-7 3.134-7 7 3.134 7 7 7zm-43-7c1.657 0 3-1.343 3-3s-1.343-3-3-3-3 1.343-3 3 1.343 3 3 3zm63 31c1.657 0 3-1.343 3-3s-1.343-3-3-3-3 1.343-3 3 1.343 3 3 3zM34 90c1.657 0 3-1.343 3-3s-1.343-3-3-3-3 1.343-3 3 1.343 3 3 3zm56-76c1.105 0 2-.895 2-2s-.895-2-2-2-2 .895-2 2 .895 2 2 2zM12 86c1.105 0 2-.895 2-2s-.895-2-2-2-2 .895-2 2 .895 2 2 2zm66-3c1.105 0 2-.895 2-2s-.895-2-2-2-2 .895-2 2 .895 2 2 2zm-46-4c1.105 0 2-.895 2-2s-.895-2-2-2-2 .895-2 2 .895 2 2 2zm54-46c1.105 0 2-.895 2-2s-.895-2-2-2-2 .895-2 2 .895 2 2 2zM32 29c1.105 0 2-.895 2-2s-.895-2-2-2-2 .895-2 2 .895 2 2 2zm29-20c1.105 0 2-.895 2-2s-.895-2-2-2-2 .895-2 2 .895 2 2 2zM21 44c1.105 0 2-.895 2-2s-.895-2-2-2-2 .895-2 2 .895 2 2 2zm35 1c1.105 0 2-.895 2-2s-.895-2-2-2-2 .895-2 2 .895 2 2 2zm34 2c1.105 0 2-.895 2-2s-.895-2-2-2-2 .895-2 2 .895 2 2 2z' fill='%233390ec' fill-opacity='0.4' fill-rule='evenodd'/%3E%3C/svg%3E");
+  }
 }

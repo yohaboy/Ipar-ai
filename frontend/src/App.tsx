@@ -1,12 +1,9 @@
-/**
- * Main App component with routing
- */
 import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Register } from './components/auth/Register';
 import { Login } from './components/auth/Login';
-import { ChatPage } from './pages/ChatPage';
-import { ProfilePage } from './pages/ProfilePage';
+import { Dashboard } from './components/chat/Dashboard';
+import { SettingsPage } from './pages/SettingsPage';
 import { useAuthStore } from './store/authStore';
 
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -20,22 +17,25 @@ const App: React.FC = () => {
             <Routes>
                 <Route path="/register" element={<Register />} />
                 <Route path="/login" element={<Login />} />
+
                 <Route
                     path="/chat"
                     element={
                         <ProtectedRoute>
-                            <ChatPage />
+                            <Dashboard />
                         </ProtectedRoute>
                     }
                 />
+
                 <Route
-                    path="/profile"
+                    path="/settings"
                     element={
                         <ProtectedRoute>
-                            <ProfilePage />
+                            <SettingsPage />
                         </ProtectedRoute>
                     }
                 />
+
                 <Route path="/" element={<Navigate to="/chat" />} />
             </Routes>
         </BrowserRouter>

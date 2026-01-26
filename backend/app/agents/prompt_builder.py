@@ -57,8 +57,10 @@ class PromptBuilder:
     }
     
     @staticmethod
-    def get_age_category(age: int) -> str:
+    def get_age_category(age: Optional[int]) -> str:
         """Get age category for personality."""
+        if age is None:
+            return "25-34"
         if age < 25:
             return "18-24"
         elif age < 35:
@@ -70,15 +72,15 @@ class PromptBuilder:
     def build_system_prompt(
         ai_profile: Dict,
         user_memory: Dict,
-        relationship_stage: str,
+        relationship_stage: str = "stranger",
     ) -> str:
         """
         Build the main system prompt for the AI.
         Optimized for production use with clear delineation of Role, Context, and Constraints.
         """
-        age_category = PromptBuilder.get_age_category(ai_profile["age"])
+        age_category = PromptBuilder.get_age_category(ai_profile.get("age"))
         age_personality = PromptBuilder.AGE_PERSONALITIES[age_category]
-        stage_behavior = PromptBuilder.STAGE_BEHAVIORS[relationship_stage]
+        stage_behavior = PromptBuilder.STAGE_BEHAVIORS.get(relationship_stage, PromptBuilder.STAGE_BEHAVIORS["stranger"])
         
         # Section 1: Core Persona & Identity
         # Define the foundational identity

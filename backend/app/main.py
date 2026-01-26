@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 
 from app.core.config import settings
 from app.core.logging import setup_logging, get_logger
-from app.api import auth, chat, user, agents, chats, websocket
+from app.api import auth, user, agents, chats, websocket
 from app.services.redis_service import redis_service
 
 # Setup logging
@@ -23,6 +23,11 @@ async def lifespan(app: FastAPI):
     
     # Initialize Redis connection
     await redis_service.connect()
+    
+    # Start presence simulation in background
+    import asyncio
+    from app.services.presence_manager import presence_manager
+    asyncio.create_task(presence_manager.start_loop())
     
     yield
     
@@ -69,7 +74,6 @@ async def health_check():
 
 # Include routers
 app.include_router(auth.router, prefix=settings.API_V1_PREFIX)
-app.include_router(chat.router, prefix=settings.API_V1_PREFIX)
 app.include_router(user.router, prefix=settings.API_V1_PREFIX)
 app.include_router(agents.router, prefix=settings.API_V1_PREFIX)
 app.include_router(chats.router, prefix=settings.API_V1_PREFIX)

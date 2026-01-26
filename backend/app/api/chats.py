@@ -1,4 +1,4 @@
-"""API endpoints for chat rooms and messages."""
+"""Simplified API endpoints for chats and multi-agent conversations."""
 from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, desc, and_
@@ -8,12 +8,12 @@ from datetime import datetime
 
 from app.db.session import get_db
 from app.models.user import User
+from app.models.agent import Agent
+from app.models.user_agent import UserAgent
 from app.models.chat import Chat, ChatType
-from app.models.chat_participant import ChatParticipant, ParticipantType
+from app.models.chat_participant import ChatParticipant
 from app.models.chat_message import ChatMessage
-from app.models.agent_clone import AgentClone
 from app.schemas.chat_schemas import (
-    ChatCreate,
     ChatResponse,
     ChatDetailResponse,
     ChatParticipantResponse,
@@ -23,503 +23,380 @@ from app.schemas.chat_schemas import (
 )
 from app.core.security import get_current_user
 from app.services.websocket_manager import manager
-from app.services.redis_service import redis_service
 from app.agents.ai_agent import AIAgent
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/chats", tags=["chats"])
 
-# Initialize AI agent
-ai_agent = AIAgent()
-
-
-# ============= Chat Room Endpoints =============
-
-@router.post("", response_model=ChatDetailResponse, status_code=status.HTTP_201_CREATED)
-async def create_chat(
-    chat_data: ChatCreate,
-    current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """
-    Create a new chat room.
-    Automatically adds the current user and specified participants.
-    """
-    # Create chat
-    chat = Chat(
-        chat_type=ChatType(chat_data.chat_type),
-        title=chat_data.title,
-    )
-    db.add(chat)
-    await db.flush()  # Get chat.id
-    
-    # Add current user as participant
-    user_participant = ChatParticipant(
-        chat_id=chat.id,
-        participant_type=ParticipantType.USER,
-        user_id=current_user.id,
-    )
-    db.add(user_participant)
-    
-    # Add other user participants
-    for user_id in chat_data.participant_user_ids or []:
-        if user_id != current_user.id:  # Avoid duplicates
-            participant = ChatParticipant(
-                chat_id=chat.id,
-                participant_type=ParticipantType.USER,
-                user_id=user_id,
-            )
-            db.add(participant)
-    
-    # Add AI clone participants
-    for clone_id in chat_data.participant_clone_ids or []:
-        # Verify clone exists
-        clone_result = await db.execute(
-            select(AgentClone).where(AgentClone.id == clone_id)
-        )
-        if clone_result.scalar_one_or_none():
-            participant = ChatParticipant(
-                chat_id=chat.id,
-                participant_type=ParticipantType.AI_CLONE,
-                agent_clone_id=clone_id,
-            )
-            db.add(participant)
-    
-    await db.commit()
-    
-    # Reload with participants
-    await db.refresh(chat, ["participants"])
-    
-    # Prepare response
-    response = ChatDetailResponse(
-        id=chat.id,
-        chat_type=chat.chat_type.value,
-        title=chat.title,
-        is_active=chat.is_active,
-        created_at=chat.created_at,
-        updated_at=chat.updated_at,
-        last_message_at=chat.last_message_at,
-        participant_count=len(chat.participants),
-        participants=await _format_participants(chat.participants, db),
-    )
-    
-    logger.info(f"User {current_user.id} created chat {chat.id}")
-    return response
+# Initialize AI agent service
+ai_svc = AIAgent()
 
 
 @router.get("", response_model=List[ChatResponse])
-async def list_user_chats(
-    skip: int = 0,
-    limit: int = 50,
+async def list_chats(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """
-    List all chats where the current user is a participant.
-    Ordered by last message time (most recent first).
-    """
-    result = await db.execute(
+    """List all personal and group chats for the user."""
+    query = (
         select(Chat)
-        .join(ChatParticipant)
-        .where(
-            and_(
-                ChatParticipant.user_id == current_user.id,
-                ChatParticipant.is_active == True,
-                Chat.is_active == True,
-            )
-        )
-        .order_by(desc(Chat.last_message_at))
-        .offset(skip)
-        .limit(limit)
+        .where(Chat.user_id == current_user.id, Chat.is_active == True)
+        .options(selectinload(Chat.participants))
+        .order_by(Chat.last_message_at.desc())
     )
+    result = await db.execute(query)
     chats = result.scalars().all()
     
-    # Format response with participant counts
-    response = []
-    for chat in chats:
-        await db.refresh(chat, ["participants"])
-        response.append(ChatResponse(
-            id=chat.id,
-            chat_type=chat.chat_type.value,
-            title=chat.title,
-            is_active=chat.is_active,
-            created_at=chat.created_at,
-            updated_at=chat.updated_at,
-            last_message_at=chat.last_message_at,
-            participant_count=len(chat.participants),
-        ))
-    
-    return response
+    return [
+        ChatResponse(
+            id=c.id,
+            chat_type=c.chat_type,
+            title=c.title,
+            is_active=c.is_active,
+            last_message_at=c.last_message_at,
+            participant_count=len(c.participants)
+        ) for c in chats
+    ]
 
 
 @router.get("/{chat_id}", response_model=ChatDetailResponse)
-async def get_chat(
+async def get_chat_details(
     chat_id: int,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """
-    Get detailed information about a specific chat.
-    """
-    # Verify user is participant
-    await _verify_chat_participant(db, chat_id, current_user.id)
-    
-    result = await db.execute(
+    """Get detailed chat info including participants."""
+    query = (
         select(Chat)
-        .where(Chat.id == chat_id)
-        .options(selectinload(Chat.participants))
+        .where(Chat.id == chat_id, Chat.user_id == current_user.id)
+        .options(
+            selectinload(Chat.participants).selectinload(ChatParticipant.agent)
+        )
     )
+    result = await db.execute(query)
     chat = result.scalar_one_or_none()
     
     if not chat:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Chat not found"
-        )
-    
+        raise HTTPException(status_code=404, detail="Chat not found")
+        
+    participants = []
+    for p in chat.participants:
+        participants.append(ChatParticipantResponse(
+            id=p.id,
+            chat_id=p.chat_id,
+            agent_id=p.agent_id,
+            agent_name=p.agent.name,
+            agent_gender=p.agent.gender,
+            is_online=p.agent.is_online,
+            last_seen=p.agent.last_seen
+        ))
+        
     return ChatDetailResponse(
         id=chat.id,
-        chat_type=chat.chat_type.value,
+        chat_type=chat.chat_type,
         title=chat.title,
         is_active=chat.is_active,
-        created_at=chat.created_at,
-        updated_at=chat.updated_at,
         last_message_at=chat.last_message_at,
-        participant_count=len(chat.participants),
-        participants=await _format_participants(chat.participants, db),
+        participants=participants
     )
 
 
-# ============= Message Endpoints =============
-
-@router.get("/{chat_id}/messages", response_model=ChatMessageListResponse)
-async def get_chat_messages(
-    chat_id: int,
-    page: int = 1,
-    page_size: int = 50,
+@router.post("/personal/{agent_id}", response_model=ChatResponse)
+async def get_or_create_personal_chat(
+    agent_id: int,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """
-    Get paginated messages for a chat.
-    Uses cursor-based pagination for efficiency.
-    Messages are returned in chronological order (oldest first).
-    """
-    # Verify user is participant
-    await _verify_chat_participant(db, chat_id, current_user.id)
-    
-    # Check cache first
-    if page == 1:
-        cached = await redis_service.get_cached_messages(chat_id)
-        if cached:
-            return ChatMessageListResponse(
-                messages=[ChatMessageResponse(**msg) for msg in cached],
-                total=len(cached),
-                page=1,
-                page_size=page_size,
-                has_more=False,
-            )
-    
-    # Get total count
-    count_result = await db.execute(
-        select(func.count(ChatMessage.id)).where(ChatMessage.chat_id == chat_id)
+    """Get or create a 1:1 chat with a specific agent."""
+    # Verify user has this agent
+    ua_result = await db.execute(
+        select(UserAgent).where(UserAgent.user_id == current_user.id, UserAgent.agent_id == agent_id)
     )
-    total = count_result.scalar()
+    if not ua_result.scalar_one_or_none():
+        raise HTTPException(status_code=403, detail="Agent not in your collection")
+
+    # Check for existing personal chat
+    existing_chat_query = (
+        select(Chat)
+        .join(ChatParticipant)
+        .where(
+            Chat.user_id == current_user.id,
+            Chat.chat_type == ChatType.PERSONAL,
+            ChatParticipant.agent_id == agent_id
+        )
+    )
+    result = await db.execute(existing_chat_query)
+    chat = result.scalar_one_or_none()
     
-    # Get messages with pagination
-    offset = (page - 1) * page_size
-    messages_result = await db.execute(
+    if not chat:
+        agent_result = await db.execute(select(Agent).where(Agent.id == agent_id))
+        agent = agent_result.scalar_one()
+        
+        chat = Chat(user_id=current_user.id, chat_type=ChatType.PERSONAL, title=f"Chat with {agent.name}")
+        db.add(chat)
+        await db.flush()
+        
+        participant = ChatParticipant(chat_id=chat.id, agent_id=agent_id)
+        db.add(participant)
+        await db.commit()
+        await db.refresh(chat, ["participants"])
+    
+    return ChatResponse(
+        id=chat.id,
+        chat_type=chat.chat_type,
+        title=chat.title,
+        is_active=chat.is_active,
+        last_message_at=chat.last_message_at,
+        participant_count=1
+    )
+
+
+@router.post("/group", response_model=ChatResponse)
+async def create_group_chat(
+    agent_ids: List[int],
+    title: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Create a group chat with multiple agents."""
+    chat = Chat(user_id=current_user.id, chat_type=ChatType.GROUP, title=title)
+    db.add(chat)
+    await db.flush()
+    
+    for aid in agent_ids:
+        # Verify user has agent
+        ua = await db.execute(select(UserAgent).where(UserAgent.user_id == current_user.id, UserAgent.agent_id == aid))
+        if ua.scalar_one_or_none():
+            participant = ChatParticipant(chat_id=chat.id, agent_id=aid)
+            db.add(participant)
+            
+    await db.commit()
+    await db.refresh(chat, ["participants"])
+    
+    return ChatResponse(
+        id=chat.id,
+        chat_type=chat.chat_type,
+        title=chat.title,
+        is_active=chat.is_active,
+        last_message_at=chat.last_message_at,
+        participant_count=len(chat.participants)
+    )
+
+
+@router.get("/{chat_id}/messages", response_model=ChatMessageListResponse)
+async def get_messages(
+    chat_id: int,
+    limit: int = 50,
+    offset: int = 0,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Get paginated messages for a chat."""
+    # Verify ownership
+    chat_result = await db.execute(select(Chat).where(Chat.id == chat_id, Chat.user_id == current_user.id))
+    if not chat_result.scalar_one_or_none():
+        raise HTTPException(status_code=404, detail="Chat not found")
+        
+    query = (
         select(ChatMessage)
         .where(ChatMessage.chat_id == chat_id)
-        .order_by(desc(ChatMessage.timestamp))  # Most recent first for pagination
-        .limit(page_size)
+        .order_by(ChatMessage.timestamp.desc())
+        .limit(limit)
         .offset(offset)
-        .options(selectinload(ChatMessage.sender))
+        .options(selectinload(ChatMessage.sender_agent))
     )
-    messages = messages_result.scalars().all()
+    result = await db.execute(query)
+    messages = result.scalars().all()
     
-    # Format messages with sender info
-    formatted_messages = []
-    for msg in reversed(messages):  # Reverse to chronological order
-        sender_info = await _get_sender_info(msg.sender, db)
-        formatted_messages.append(ChatMessageResponse(
-            id=msg.id,
-            chat_id=msg.chat_id,
-            sender_participant_id=msg.sender_participant_id,
-            content=msg.content,
-            timestamp=msg.timestamp,
-            is_edited=msg.is_edited,
-            edited_at=msg.edited_at,
-            parent_message_id=msg.parent_message_id,
-            is_delivered=msg.is_delivered,
-            sender_type=sender_info["type"],
-            sender_name=sender_info["name"],
+    count_query = select(func.count(ChatMessage.id)).where(ChatMessage.chat_id == chat_id)
+    total = (await db.execute(count_query)).scalar()
+    
+    formatted = []
+    for m in messages:
+        sender_name = "You" if m.sender_type == "user" else m.sender_agent.name
+        formatted.append(ChatMessageResponse(
+            id=m.id,
+            chat_id=m.chat_id,
+            sender_type=m.sender_type,
+            sender_name=sender_name,
+            sender_agent_id=m.sender_agent_id,
+            content=m.content,
+            timestamp=m.timestamp,
+            is_read=m.is_read
         ))
-    
-    # Cache first page
-    if page == 1 and formatted_messages:
-        await redis_service.cache_recent_messages(
-            chat_id,
-            [msg.model_dump() for msg in formatted_messages]
-        )
-    
-    has_more = (offset + len(messages)) < total
-    
+        
     return ChatMessageListResponse(
-        messages=formatted_messages,
+        messages=formatted,
         total=total,
-        page=page,
-        page_size=page_size,
-        has_more=has_more,
+        has_more=(offset + limit) < total
     )
 
 
-@router.post("/{chat_id}/messages", response_model=ChatMessageResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/{chat_id}/messages", response_model=ChatMessageResponse)
 async def send_message(
     chat_id: int,
-    message_data: ChatMessageCreate,
+    msg_in: ChatMessageCreate,
     background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """
-    Send a message in a chat.
-    Triggers AI responses from online clones and broadcasts via WebSocket.
-    """
-    # Verify user is participant and get participant ID
-    participant = await _verify_chat_participant(db, chat_id, current_user.id)
-    
+    """Send a message and trigger AI responses."""
+    # Verify ownership
+    chat_query = select(Chat).where(Chat.id == chat_id, Chat.user_id == current_user.id)
+    chat = (await db.execute(chat_query)).scalar_one_or_none()
+    if not chat:
+        raise HTTPException(status_code=404, detail="Chat not found")
+        
     # Create user message
-    user_message = ChatMessage(
+    msg = ChatMessage(
         chat_id=chat_id,
-        sender_participant_id=participant.id,
-        content=message_data.content,
-        parent_message_id=message_data.parent_message_id,
+        sender_type="user",
+        content=msg_in.content
     )
-    db.add(user_message)
-    await db.flush()
+    db.add(msg)
     
-    # Update chat's last_message_at
-    chat_result = await db.execute(select(Chat).where(Chat.id == chat_id))
-    chat = chat_result.scalar_one()
+    # Update chat timestamp
     chat.last_message_at = datetime.utcnow()
-    
     await db.commit()
-    await db.refresh(user_message)
+    # Report activity to presence manager
+    from app.services.presence_manager import presence_manager
+    presence_manager.report_user_activity(current_user.id)
     
-    # Invalidate cache
-    await redis_service.invalidate_chat_cache(chat_id)
-    
-    # Format response
-    sender_info = await _get_sender_info(participant, db)
-    response = ChatMessageResponse(
-        id=user_message.id,
-        chat_id=user_message.chat_id,
-        sender_participant_id=user_message.sender_participant_id,
-        content=user_message.content,
-        timestamp=user_message.timestamp,
-        is_edited=user_message.is_edited,
-        edited_at=user_message.edited_at,
-        parent_message_id=user_message.parent_message_id,
-        is_delivered=user_message.is_delivered,
-        sender_type=sender_info["type"],
-        sender_name=sender_info["name"],
+    # Broadcast via WS
+    msg_resp = ChatMessageResponse(
+        id=msg.id,
+        chat_id=chat.id,
+        sender_type="user",
+        sender_name="You",
+        content=msg.content,
+        timestamp=msg.timestamp,
+        is_read=False
     )
+    await manager.broadcast_to_chat({"type": "message", "data": msg_resp.model_dump()}, chat_id)
     
-    # Broadcast to WebSocket clients
-    await manager.broadcast_to_chat(
-        {
-            "type": "message",
-            "data": response.model_dump(),
-        },
-        chat_id,
-    )
+    # Trigger AI response ONLY if at least one agent is online
+    # Load participants to check status
+    p_query = select(ChatParticipant).where(ChatParticipant.chat_id == chat_id).options(selectinload(ChatParticipant.agent))
+    participants = (await db.execute(p_query)).scalars().all()
     
-    # Trigger AI responses in background
-    background_tasks.add_task(
-        _generate_ai_responses,
-        chat_id,
-        user_message.id,
-        message_data.content,
-    )
+    anyone_online = any(p.agent.is_online for p in participants)
     
-    logger.info(f"User {current_user.id} sent message {user_message.id} in chat {chat_id}")
-    return response
-
-
-# ============= Helper Functions =============
-
-async def _verify_chat_participant(db: AsyncSession, chat_id: int, user_id: int) -> ChatParticipant:
-    """Verify user is a participant in the chat."""
-    result = await db.execute(
-        select(ChatParticipant).where(
-            and_(
-                ChatParticipant.chat_id == chat_id,
-                ChatParticipant.user_id == user_id,
-                ChatParticipant.is_active == True,
-            )
-        )
-    )
-    participant = result.scalar_one_or_none()
-    
-    if not participant:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not a participant in this chat"
-        )
-    
-    return participant
-
-
-async def _format_participants(participants: List[ChatParticipant], db: AsyncSession) -> List[ChatParticipantResponse]:
-    """Format participants with presence info."""
-    formatted = []
-    
-    for p in participants:
-        response = ChatParticipantResponse(
-            id=p.id,
-            chat_id=p.chat_id,
-            participant_type=p.participant_type.value,
-            user_id=p.user_id,
-            agent_clone_id=p.agent_clone_id,
-            display_name=p.display_name,
-            joined_at=p.joined_at,
-            is_active=p.is_active,
-        )
-        
-        # Add presence info for AI clones
-        if p.participant_type == ParticipantType.AI_CLONE and p.agent_clone_id:
-            # Check cache first
-            cached_presence = await redis_service.get_clone_presence(p.agent_clone_id)
-            if cached_presence:
-                response.is_online = cached_presence["is_online"]
-                response.last_seen = cached_presence["last_seen"]
-            else:
-                # Fetch from DB
-                await db.refresh(p, ["agent_clone"])
-                if p.agent_clone:
-                    response.is_online = p.agent_clone.is_online
-                    response.last_seen = p.agent_clone.last_seen
-        
-        formatted.append(response)
-    
-    return formatted
-
-
-async def _get_sender_info(participant: ChatParticipant, db: AsyncSession) -> dict:
-    """Get sender type and name."""
-    if participant.participant_type == ParticipantType.USER:
-        await db.refresh(participant, ["user"])
-        return {
-            "type": "user",
-            "name": participant.user.email if participant.user else "Unknown User",
-        }
+    if anyone_online:
+        background_tasks.add_task(_generate_ai_responses, chat_id, msg_in.content)
     else:
-        await db.refresh(participant, ["agent_clone"])
-        return {
-            "type": "ai_clone",
-            "name": participant.agent_clone.clone_name if participant.agent_clone else "Unknown AI",
-        }
+        logger.info(f"Agents in chat {chat_id} are offline. Saving message for catch-up.")
+    
+    return msg_resp
 
 
-async def _generate_ai_responses(chat_id: int, user_message_id: int, user_message_content: str):
+async def _generate_ai_responses(chat_id: int, user_content: str):
     """
-    Background task to generate AI responses from online clones.
+    Background task to generate AI responses from participants.
+    In group chats, multiple agents might respond or talk to each other.
     """
     from app.db.session import AsyncSessionLocal
+    import asyncio
+    import random
     
     async with AsyncSessionLocal() as db:
-        try:
-            # Get all AI clone participants in this chat
-            result = await db.execute(
-                select(ChatParticipant)
-                .where(
-                    and_(
-                        ChatParticipant.chat_id == chat_id,
-                        ChatParticipant.participant_type == ParticipantType.AI_CLONE,
-                        ChatParticipant.is_active == True,
-                    )
-                )
-                .options(selectinload(ChatParticipant.agent_clone))
-            )
-            ai_participants = result.scalars().all()
-            
-            for participant in ai_participants:
-                clone = participant.agent_clone
-                
-                if not clone:
-                    continue
-                
-                # Only respond if online
-                if not clone.is_online:
-                    logger.debug(f"Clone {clone.id} is offline, skipping response")
-                    continue
-                
-                # Load base agent
-                await db.refresh(clone, ["base_agent"])
-                
-                # Get effective personality
-                personality = clone.get_effective_personality()
-                
-                # Generate AI response (simplified - you'd use your existing AI logic)
-                try:
-                    ai_response_content = await ai_agent.generate_response(
-                        user_message=user_message_content,
-                        ai_profile=personality,
-                        user_memory={},  # Simplified
-                        conversation_history=[],  # Could fetch recent history
-                    )
-                    
-                    # Create AI message
-                    ai_message = ChatMessage(
-                        chat_id=chat_id,
-                        sender_participant_id=participant.id,
-                        content=ai_response_content,
-                        parent_message_id=user_message_id,
-                    )
-                    db.add(ai_message)
-                    await db.flush()
-                    
-                    # Update chat timestamp
-                    chat_result = await db.execute(select(Chat).where(Chat.id == chat_id))
-                    chat = chat_result.scalar_one()
-                    chat.last_message_at = datetime.utcnow()
-                    
-                    await db.commit()
-                    await db.refresh(ai_message)
-                    
-                    # Invalidate cache
-                    await redis_service.invalidate_chat_cache(chat_id)
-                    
-                    # Broadcast AI response
-                    sender_info = await _get_sender_info(participant, db)
-                    response = ChatMessageResponse(
-                        id=ai_message.id,
-                        chat_id=ai_message.chat_id,
-                        sender_participant_id=ai_message.sender_participant_id,
-                        content=ai_message.content,
-                        timestamp=ai_message.timestamp,
-                        is_edited=ai_message.is_edited,
-                        edited_at=ai_message.edited_at,
-                        parent_message_id=ai_message.parent_message_id,
-                        is_delivered=ai_message.is_delivered,
-                        sender_type=sender_info["type"],
-                        sender_name=sender_info["name"],
-                    )
-                    
-                    await manager.broadcast_to_chat(
-                        {
-                            "type": "message",
-                            "data": response.model_dump(),
-                        },
-                        chat_id,
-                    )
-                    
-                    logger.info(f"Clone {clone.id} responded in chat {chat_id}")
-                
-                except Exception as e:
-                    logger.error(f"Error generating AI response from clone {clone.id}: {e}")
+        # Load chat with participants and agents
+        query = (
+            select(Chat)
+            .where(Chat.id == chat_id)
+            .options(selectinload(Chat.participants).selectinload(ChatParticipant.agent))
+        )
+        chat = (await db.execute(query)).scalar_one_or_none()
+        if not chat:
+            return
+
+        # Fetch recent history for context
+        history_query = (
+            select(ChatMessage)
+            .where(ChatMessage.chat_id == chat_id)
+            .order_by(ChatMessage.timestamp.desc())
+            .limit(10)
+            .options(selectinload(ChatMessage.sender_agent))
+        )
+        history_msgs = (await db.execute(history_query)).scalars().all()
         
-        except Exception as e:
-            logger.error(f"Error in AI response generation: {e}")
+        # Convert to format required by AIAgent
+        # sender_type, sender_name, content
+        history = []
+        for m in reversed(history_msgs):
+            sender_name = "User" if m.sender_type == "user" else (m.sender_agent.name if m.sender_agent else "Agent")
+            history.append({
+                "role": "user" if m.sender_type == "user" else "assistant",
+                "content": f"{sender_name}: {m.content}" if chat.chat_type == ChatType.GROUP else m.content
+            })
+
+        # Determine who should respond
+        active_participants = [p for p in chat.participants if p.agent.is_online]
+        if not active_participants:
+            return
+
+        # In personal chat, only one agent responds
+        # In group chat, maybe 1-2 agents respond
+        responders = []
+        if chat.chat_type == ChatType.PERSONAL:
+            responders = [active_participants[0]]
+        else:
+            # Group chat: Agents might talk to the user or each other
+            random.shuffle(active_participants)
+            # 1 to 2 agents might jump in
+            count = random.randint(1, min(2, len(active_participants)))
+            responders = active_participants[:count]
+
+        for p in responders:
+            agent = p.agent
+            
+            # Artificial delay for realism
+            await asyncio.sleep(random.uniform(1.0, 3.0))
+            
+            # Generate response
+            # In group chats, we tell the AI who they are and that it's a group
+            context_prompt = ""
+            if chat.chat_type == ChatType.GROUP:
+                context_prompt = f"Note: This is a group chat with multiple agents. Address others if relevant. Your name is {agent.name}."
+
+            response_content = await ai_svc.generate_response(
+                user_message=f"{context_prompt}\n{user_content}",
+                ai_profile=agent.to_dict(),
+                user_memory={}, # Simplified
+                conversation_history=history
+            )
+            
+            # Add to DB
+            ai_msg = ChatMessage(
+                chat_id=chat_id,
+                sender_type="agent",
+                sender_agent_id=agent.id,
+                content=response_content
+            )
+            db.add(ai_msg)
+            
+            # Update last activity
+            chat.last_message_at = datetime.utcnow()
+            agent.last_seen = datetime.utcnow()
+            
+            await db.commit()
+            await db.refresh(ai_msg)
+            
+            # Broadcast to user
+            resp = ChatMessageResponse(
+                id=ai_msg.id,
+                chat_id=chat_id,
+                sender_type="agent",
+                sender_name=agent.name,
+                sender_agent_id=agent.id,
+                content=response_content,
+                timestamp=ai_msg.timestamp,
+                is_read=False
+            )
+            await manager.broadcast_to_chat({"type": "message", "data": resp.model_dump()}, chat_id)
+            
+            # Update history for the next agent in this turn
+            history.append({
+                "role": "assistant",
+                "content": f"{agent.name}: {response_content}" if chat.chat_type == ChatType.GROUP else response_content
+            })

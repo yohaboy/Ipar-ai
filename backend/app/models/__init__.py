@@ -1,25 +1,19 @@
-"""Import all models for Alembic migrations."""
-from app.db.session import Base
+"""Register all models for Alembic and global access."""
+from app.db.base_class import Base
 from app.models.user import User
-from app.models.ai_profile import AIProfile
-from app.models.user_memory import UserMemory
-from app.models.message import Message
 from app.models.agent import Agent
-from app.models.agent_clone import AgentClone
-from app.models.chat import Chat
+from app.models.user_agent import UserAgent
+from app.models.chat import Chat, ChatType
 from app.models.chat_participant import ChatParticipant
 from app.models.chat_message import ChatMessage
 
 __all__ = [
-    "Base", 
-    "User", 
-    "AIProfile", 
-    "UserMemory", 
-    "Message",
+    "Base",
+    "User",
     "Agent",
-    "AgentClone",
+    "UserAgent",
     "Chat",
+    "ChatType",
     "ChatParticipant",
     "ChatMessage",
 ]
-

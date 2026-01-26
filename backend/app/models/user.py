@@ -20,10 +20,8 @@ class User(Base):
     last_seen: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
     
     # Relationships
-    ai_profile: Mapped["AIProfile"] = relationship("AIProfile", back_populates="user", uselist=False)
-    user_memory: Mapped["UserMemory"] = relationship("UserMemory", back_populates="user", uselist=False)
-    messages: Mapped[list["Message"]] = relationship("Message", back_populates="user")
-    chat_participations: Mapped[list["ChatParticipant"]] = relationship("ChatParticipant", back_populates="user")
+    user_agents: Mapped[list["UserAgent"]] = relationship("UserAgent", back_populates="user", cascade="all, delete-orphan")
+    chats: Mapped[list["Chat"]] = relationship("Chat", back_populates="user", cascade="all, delete-orphan")
     
     # Age constraint (18+)
     __table_args__ = (

@@ -1,47 +1,41 @@
-"""Chat room model - represents individual chat conversations."""
+"""Chat model - represents conversations."""
+from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Enum as SQLEnum
+from sqlalchemy.orm import relationship
 from datetime import datetime
-from sqlalchemy import Integer, String, DateTime, Boolean, Enum as SQLEnum
-from sqlalchemy.orm import Mapped, mapped_column, relationship
 import enum
-from typing import TYPE_CHECKING
 
-from app.db.session import Base
-
-if TYPE_CHECKING:
-    from app.models.chat_participant import ChatParticipant
-    from app.models.chat_message import ChatMessage
+from app.db.base_class import Base
 
 
 class ChatType(str, enum.Enum):
-    """Chat type enumeration."""
-    DIRECT = "direct"  # 1-on-1 chat
-    GROUP = "group"    # Group chat with multiple participants
+    """Chat types."""
+    PERSONAL = "personal"  # 1:1 with a single agent
+    GROUP = "group"  # Multiple agents + user
 
 
 class Chat(Base):
     """
-    Chat room model.
-    Represents a conversation space that can contain multiple participants.
-    Similar to Telegram/WhatsApp chat rooms.
+    Represents a conversation.
+    Can be personal (1:1 with agent) or group (multiple agents).
     """
-    
     __tablename__ = "chats"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    chat_type = Column(SQLEnum(ChatType), nullable=False, default=ChatType.PERSONAL)
+    title = Column(String(200), nullable=True)  # Optional, mainly for groups
     
-    # Chat metadata
-    chat_type: Mapped[ChatType] = mapped_column(SQLEnum(ChatType), nullable=False, default=ChatType.DIRECT)
-    title: Mapped[str] = mapped_column(String(200), nullable=True)  # For group chats
-    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False, index=True)
+    is_active = Column(Boolean, default=True)
+    last_message_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
     
-    # Timestamps
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False, index=True)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
-    last_message_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
     
     # Relationships
-    participants: Mapped[list["ChatParticipant"]] = relationship("ChatParticipant", back_populates="chat", cascade="all, delete-orphan")
-    messages: Mapped[list["ChatMessage"]] = relationship("ChatMessage", back_populates="chat", cascade="all, delete-orphan")
-    
-    def __repr__(self) -> str:
-        return f"<Chat(id={self.id}, type={self.chat_type}, title={self.title})>"
+    user = relationship("User", back_populates="chats")
+    participants = relationship("ChatParticipant", back_populates="chat", cascade="all, delete-orphan")
+    messages = relationship("ChatMessage", back_populates="chat", cascade="all, delete-orphan")
+
+    def __repr__(self):
+        return f"<Chat {self.id} type={self.chat_type.value} user_id={self.user_id}>"

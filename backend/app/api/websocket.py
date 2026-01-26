@@ -1,16 +1,11 @@
 """WebSocket endpoint for real-time chat."""
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends, Query
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query
 from sqlalchemy import select, and_
 import json
-from typing import Optional
 
-from app.db.session import get_db
-from app.models.user import User
-from app.models.chat_participant import ChatParticipant
 from app.services.websocket_manager import manager
-from app.core.security import get_current_user_ws
 from app.core.logging import get_logger
+from app.models.chat import Chat
 
 logger = get_logger(__name__)
 router = APIRouter(tags=["websocket"])
@@ -23,20 +18,6 @@ async def websocket_endpoint(
 ):
     """
     WebSocket endpoint for real-time chat communication.
-    
-    Clients should connect with their JWT token as a query parameter.
-    Once connected, they can:
-    - Subscribe to chat rooms
-    - Receive real-time messages
-    - Receive presence updates
-    - Send typing indicators
-    
-    Message format:
-    {
-        "action": "subscribe" | "unsubscribe" | "typing",
-        "chat_id": int,
-        "data": {...}
-    }
     """
     # Authenticate user
     try:
@@ -72,21 +53,21 @@ async def websocket_endpoint(
                 chat_id = message.get("chat_id")
                 
                 if action == "subscribe" and chat_id:
-                    # Verify user is participant in this chat
+                    # Verify user is owner of this chat
                     from app.db.session import AsyncSessionLocal
                     async with AsyncSessionLocal() as db:
                         result = await db.execute(
-                            select(ChatParticipant).where(
+                            select(Chat).where(
                                 and_(
-                                    ChatParticipant.chat_id == chat_id,
-                                    ChatParticipant.user_id == user_id,
-                                    ChatParticipant.is_active == True,
+                                    Chat.id == chat_id,
+                                    Chat.user_id == user_id,
+                                    Chat.is_active == True,
                                 )
                             )
                         )
-                        participant = result.scalar_one_or_none()
+                        chat = result.scalar_one_or_none()
                         
-                        if participant:
+                        if chat:
                             manager.subscribe_to_chat(user_id, chat_id)
                             await websocket.send_json({
                                 "type": "subscribed",
@@ -96,7 +77,7 @@ async def websocket_endpoint(
                         else:
                             await websocket.send_json({
                                 "type": "error",
-                                "data": {"message": "Not a participant in this chat"}
+                                "data": {"message": "Access denied or chat inactive"}
                             })
                 
                 elif action == "unsubscribe" and chat_id:

@@ -8,9 +8,9 @@ class UserRegister(BaseModel):
     email: EmailStr
     password: str = Field(..., min_length=8)
     age: int = Field(..., ge=settings.MINIMUM_USER_AGE)
-    ai_gender: str = Field(..., pattern="^(male|female)$")
-    ai_name: str = Field(..., min_length=1, max_length=50)
-    ai_age: int = Field(..., ge=settings.MINIMUM_AI_AGE, le=100)
+    
+    # User selects a starter agent during registration
+    selected_agent_id: int
     
     @field_validator("age")
     @classmethod
@@ -18,14 +18,6 @@ class UserRegister(BaseModel):
         """Validate user age is 18+."""
         if v < settings.MINIMUM_USER_AGE:
             raise ValueError(f"You must be at least {settings.MINIMUM_USER_AGE} years old to use this service")
-        return v
-    
-    @field_validator("ai_age")
-    @classmethod
-    def validate_ai_age(cls, v: int) -> int:
-        """Validate AI age is 18+."""
-        if v < settings.MINIMUM_AI_AGE:
-            raise ValueError(f"AI age must be at least {settings.MINIMUM_AI_AGE}")
         return v
 
 

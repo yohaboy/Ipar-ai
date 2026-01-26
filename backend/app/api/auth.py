@@ -5,8 +5,11 @@ from sqlalchemy import select
 
 from app.db.session import get_db
 from app.models.user import User
-from app.models.ai_profile import AIProfile, AIGender
-from app.models.user_memory import UserMemory
+from app.models.agent import Agent
+from app.models.user_agent import UserAgent
+from app.models.chat import Chat, ChatType
+from app.models.chat_participant import ChatParticipant
+
 from app.schemas.auth import UserRegister, UserLogin, Token, UserResponse
 from app.core.security import (
     get_password_hash,
@@ -14,45 +17,36 @@ from app.core.security import (
     create_access_token,
     get_current_user,
 )
-from app.moderation.content_moderator import ContentModerator
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/auth", tags=["authentication"])
-
-
 @router.post("/register", response_model=Token, status_code=status.HTTP_201_CREATED)
 async def register(
     user_data: UserRegister,
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Register a new user with age validation and AI profile setup.
+    Register a new user and link them with their chosen starter agent.
+    Initializes the first personal chat room.
     """
-    # Validate user age
-    is_valid, error_msg = ContentModerator.validate_user_age(user_data.age)
-    if not is_valid:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=error_msg,
-        )
-    
-    # Validate AI age
-    is_valid, error_msg = ContentModerator.validate_ai_age(user_data.ai_age)
-    if not is_valid:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=error_msg,
-        )
-    
     # Check if user already exists
     result = await db.execute(select(User).where(User.email == user_data.email))
-    existing_user = result.scalar_one_or_none()
-    
-    if existing_user:
+    if result.scalar_one_or_none():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Email already registered",
+        )
+    
+    # Verify agent exists and is a starter
+    agent_result = await db.execute(
+        select(Agent).where(Agent.id == user_data.selected_agent_id, Agent.is_starter == True)
+    )
+    agent = agent_result.scalar_one_or_none()
+    if not agent:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Starter agent not found"
         )
     
     # Create user
@@ -62,44 +56,38 @@ async def register(
         age=user_data.age,
     )
     db.add(user)
-    await db.flush()  # Flush to get user.id
+    await db.flush()
     
-    # Create AI profile
-    ai_profile = AIProfile(
+    # Link agent to user
+    user_agent = UserAgent(
         user_id=user.id,
-        gender=AIGender(user_data.ai_gender),
-        name=user_data.ai_name,
-        age=user_data.ai_age,
-        personality_archetype="balanced",
-        humor_style="playful",
-        affection_level=0.3,
-        playfulness=0.5,
-        emotional_sensitivity=0.6,
+        agent_id=agent.id,
+        is_primary=True
     )
-    db.add(ai_profile)
+    db.add(user_agent)
     
-    # Create user memory
-    user_memory = UserMemory(
+    # Create the first personal chat
+    chat = Chat(
         user_id=user.id,
-        likes={},
-        dislikes={},
-        traits={},
-        conversation_style={},
-        intimacy_level=0.0,
-        trust_score=0.0,
-        aggression_score=0.0,
-        rejection_risk=0.15,  # Base rejection risk
-        relationship_stage="stranger",
+        chat_type=ChatType.PERSONAL,
+        title=f"Chat with {agent.name}"
     )
-    db.add(user_memory)
+    db.add(chat)
+    await db.flush()
+    
+    # Add agent as participant
+    participant = ChatParticipant(
+        chat_id=chat.id,
+        agent_id=agent.id
+    )
+    db.add(participant)
     
     await db.commit()
     
-    logger.info(f"New user registered: {user.email}, AI: {ai_profile.name} ({ai_profile.gender})")
+    logger.info(f"New user registered: {user.email}, paired with agent: {agent.name}")
     
     # Create access token
     access_token = create_access_token(data={"sub": user.id})
-    
     return Token(access_token=access_token)
 
 

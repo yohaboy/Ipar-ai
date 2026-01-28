@@ -26,9 +26,13 @@ class ChatMessage(Base):
     # Optional features
     is_read = Column(Boolean, default=False)
     
+    # Threading support
+    reply_to_id = Column(Integer, ForeignKey("chat_messages.id", ondelete="SET NULL"), nullable=True)
+    
     # Relationships
     chat = relationship("Chat", back_populates="messages")
     sender_agent = relationship("Agent", back_populates="messages")
+    replied_to = relationship("ChatMessage", remote_side=[id], backref="replies")
 
     def __repr__(self):
         return f"<ChatMessage id={self.id} chat_id={self.chat_id} sender={self.sender_type}>"

@@ -2,7 +2,7 @@
 Dynamic prompt builder for AI agent.
 Constructs prompts based on AI profile, user memory, and relationship stage.
 """
-from typing import Dict, Optional
+from typing import Dict, Optional, List
 
 
 class PromptBuilder:
@@ -172,3 +172,19 @@ Current Stage: {relationship_stage.upper()}
         ]
         import random
         return random.choice(responses)
+
+    @staticmethod
+    def build_group_context(agent_name: str, participants: List[str]) -> str:
+        """Context for group chats to improve situational awareness."""
+        others = [p for p in participants if p != agent_name]
+        return f"""
+# GROUP CHAT CONTEXT
+You are in a group transmission with: {', '.join(participants)}.
+You are {agent_name}. The others are: {', '.join(others)}.
+
+## DYNAMICS
+- You can address the user or other internal entities (agents).
+- You should react to the overall flow of conversation.
+- If someone is specifically replying to you or mentioned you, prioritize addressing that.
+- Avoid being generic; refer to others by name if they said something interesting.
+"""

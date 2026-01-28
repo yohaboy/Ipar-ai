@@ -45,6 +45,8 @@ export interface Message {
     content: string;
     timestamp: string;
     is_read: boolean;
+    reply_to_id?: number;
+    replied_to_content?: string;
 }
 
 export const agentsApi = {
@@ -60,7 +62,8 @@ export const chatsApi = {
     getDetails: (chatId: number) => api.get<Chat & { participants: any[] }>(`/chats/${chatId}`),
     getMessages: (chatId: number, limit = 50, offset = 0) =>
         api.get<{ messages: Message[], total: number, has_more: boolean }>(`/chats/${chatId}/messages`, { params: { limit, offset } }),
-    sendMessage: (chatId: number, content: string) => api.post<Message>(`/chats/${chatId}/messages`, { content }),
+    sendMessage: (chatId: number, content: string, replyToId?: number) =>
+        api.post<Message>(`/chats/${chatId}/messages`, { content, reply_to_id: replyToId }),
     getOrCreatePersonal: (agentId: number) => api.post<Chat>(`/chats/personal/${agentId}`),
     createGroup: (agentIds: number[], title: string) => api.post<Chat>('/chats/group', { agent_ids: agentIds, title }),
 };

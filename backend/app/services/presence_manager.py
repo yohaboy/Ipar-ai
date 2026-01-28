@@ -65,6 +65,10 @@ class PresenceManager:
                         # 3. If agent just came online, trigger catch-up for all their users
                         if was_offline and should_be_online:
                             asyncio.create_task(self._process_catch_up(agent.id))
+                        
+                    # 4. Chance for random chatter if in a group and agents are online
+                    if agent.is_online and random.random() < 0.05: # 5% chance per cycle
+                        asyncio.create_task(self._trigger_random_chatter(agent.id))
                 
                 await db.commit()
             except Exception as e:
@@ -142,13 +146,53 @@ class PresenceManager:
                 last_msg = (await db.execute(last_msg_query)).scalar_one_or_none()
                 
                 if last_msg and last_msg.sender_type == "user":
-                    # The agent missed this! Reply now.
-                    logger.info(f"Agent {agent_id} catching up on missed message in chat {chat.id}")
-                    # Reuse the generation logic
-                    from app.api.chats import _generate_ai_responses
-                    await _generate_ai_responses(chat.id, last_msg.content)
-                    # Add a small delay between catch-ups if in multiple chats
-                    await asyncio.sleep( random.uniform(2, 5))
+                    # Check if agent already has a message in the last 3 messages
+                    recent_msgs_query = (
+                        select(ChatMessage)
+                        .where(ChatMessage.chat_id == chat.id)
+                        .order_by(ChatMessage.timestamp.desc())
+                        .limit(3)
+                    )
+                    recent_msgs = (await db.execute(recent_msgs_query)).scalars().all()
+                    has_replied = any(m.sender_agent_id == agent_id for m in recent_msgs)
+                    
+                    if not has_replied:
+                        # The agent missed this! Reply now.
+                        logger.info(f"Agent {agent_id} catching up on missed message in chat {chat.id}")
+                        from app.api.chats import _generate_ai_responses
+                        # Add a small hint that they just got back
+                        await _generate_ai_responses(chat.id, f"(Just noticed this) {last_msg.content}")
+                        # Add a small delay between catch-ups if in multiple chats
+                        await asyncio.sleep( random.uniform(2, 5))
+
+    async def _trigger_random_chatter(self, agent_id: int):
+        """Randomly trigger an agent to say something in a group chat."""
+        from app.api.chats import _generate_ai_responses
+        async with AsyncSessionLocal() as db:
+            # Find group chats with this agent
+            query = (
+                select(Chat)
+                .join(ChatParticipant)
+                .where(Chat.chat_type == ChatType.GROUP, ChatParticipant.agent_id == agent_id)
+            )
+            chats = (await db.execute(query)).scalars().all()
+            if not chats:
+                return
+            
+            chat = random.choice(chats)
+            
+            # Check if anyone is actually there to hear it (recent activity)
+            now = datetime.utcnow()
+            if (now - chat.last_message_at).total_seconds() > 3600: # 1 hour of silence
+                return
+            
+            # Trigger response based on last message content
+            last_msg_query = select(ChatMessage).where(ChatMessage.chat_id == chat.id).order_by(ChatMessage.timestamp.desc()).limit(1)
+            last_msg = (await db.execute(last_msg_query)).scalar_one_or_none()
+            
+            if last_msg and last_msg.sender_agent_id != agent_id:
+                logger.info(f"Agent {agent_id} initiating random chatter in chat {chat.id}")
+                await _generate_ai_responses(chat.id, last_msg.content)
 
     async def start_loop(self):
         """Infinite loop for the presence manager."""

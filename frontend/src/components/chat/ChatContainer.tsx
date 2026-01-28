@@ -2,7 +2,7 @@ import * as React from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { useChatStore } from '../../store/chatStore';
 import { chatsApi } from '../../api/chat';
-import { Send, MoreVertical, Phone, Info, Loader2, Sparkles, AlertCircle } from 'lucide-react';
+import { Send, MoreVertical, Phone, Info, Loader2, Sparkles, AlertCircle, Reply, X } from 'lucide-react';
 
 export const ChatContainer: React.FC = () => {
     const {
@@ -13,6 +13,7 @@ export const ChatContainer: React.FC = () => {
 
     const [inputValue, setInputValue] = useState('');
     const [sending, setSending] = useState(false);
+    const [replyTo, setReplyTo] = useState<any>(null);
     const messagesEndRef = useRef<HTMLDivElement>(null);
 
     const activeChat = chats.find(c => c.id === activeChatId);
@@ -54,8 +55,9 @@ export const ChatContainer: React.FC = () => {
         setSending(true);
 
         try {
-            const res = await chatsApi.sendMessage(activeChatId, content);
+            const res = await chatsApi.sendMessage(activeChatId, content, replyTo?.id);
             addMessage(res.data);
+            setReplyTo(null);
         } catch (err) {
             console.error('Failed to send', err);
         } finally {
@@ -91,8 +93,11 @@ export const ChatContainer: React.FC = () => {
                     </div>
                     <div>
                         <h3 className="font-bold text-white tracking-tight">{activeChat?.title}</h3>
-                        <p className={`text-[11px] font-bold uppercase tracking-[0.1em] ${presence?.is_online ? 'text-blue-400' : 'text-slate-500'}`}>
-                            {presence?.status_text || 'Secure Transmission'}
+                        <p className={`text-[11px] font-bold uppercase tracking-[0.1em] ${presence?.is_online || activeChat?.chat_type === 'group' ? 'text-blue-400' : 'text-slate-500'}`}>
+                            {activeChat?.chat_type === 'group'
+                                ? `${activeChat.participant_count} Agents • Transmission Active`
+                                : (presence?.status_text || 'Secure Transmission')
+                            }
                         </p>
                     </div>
                 </div>
@@ -113,18 +118,33 @@ export const ChatContainer: React.FC = () => {
                         </div>
                     </div>
                 )}
-
                 {messages.map((msg) => {
                     const isMe = msg.sender_type === 'user';
                     return (
-                        <div key={msg.id} className={`flex ${isMe ? 'justify-end' : 'justify-start'} animate-fade-in animate-slide-in-bottom`}>
-                            <div className={`max-w-[75%] rounded-[30px] px-6 py-4 shadow-xl ${isMe
+                        <div key={msg.id} className={`flex ${isMe ? 'justify-end' : 'justify-start'} animate-fade-in animate-slide-in-bottom group/msg`}>
+                            <div className={`max-w-[75%] rounded-[30px] px-6 py-4 shadow-xl relative ${isMe
                                 ? 'bg-blue-600 text-white rounded-tr-none'
                                 : 'bg-[#18222d] text-slate-200 border border-white/5 rounded-tl-none'
                                 }`}>
+
+                                {/* Reply Indicator Button */}
+                                <button
+                                    onClick={() => setReplyTo(msg)}
+                                    className={`absolute top-0 ${isMe ? '-left-10' : '-right-10'} p-2 text-slate-500 hover:text-blue-400 opacity-0 group-hover/msg:opacity-100 transition-all`}
+                                >
+                                    <Reply size={18} />
+                                </button>
+
                                 {!isMe && activeChat?.chat_type === 'group' && (
                                     <span className="block text-[10px] font-bold uppercase tracking-widest text-blue-400 mb-1">{msg.sender_name}</span>
                                 )}
+
+                                {msg.replied_to_content && (
+                                    <div className="mb-2 p-2 bg-black/20 rounded-xl border-l-2 border-blue-500/50 text-[13px] opacity-80 line-clamp-2 italic">
+                                        {msg.replied_to_content}
+                                    </div>
+                                )}
+
                                 <p className="text-[15px] leading-relaxed mb-1">{msg.content}</p>
                                 <span className={`text-[10px] block text-right font-medium ${isMe ? 'text-white/60' : 'text-slate-500'}`}>
                                     {new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
@@ -147,6 +167,18 @@ export const ChatContainer: React.FC = () => {
             )}
 
             <footer className="p-6 pt-2 relative z-20">
+                {replyTo && (
+                    <div className="max-w-4xl mx-auto mb-2 px-6 py-3 bg-[#18222d] border border-white/5 rounded-2xl flex items-center justify-between animate-in slide-in-from-bottom-2 duration-300">
+                        <div className="flex items-center gap-3 overflow-hidden">
+                            <Reply size={16} className="text-blue-500 shrink-0" />
+                            <div className="overflow-hidden">
+                                <p className="text-[10px] font-bold uppercase tracking-widest text-blue-400">Replying to {replyTo.sender_type === 'user' ? 'You' : replyTo.sender_name}</p>
+                                <p className="text-sm text-slate-400 truncate italic">{replyTo.content}</p>
+                            </div>
+                        </div>
+                        <button onClick={() => setReplyTo(null)} className="p-1 hover:bg-white/5 rounded-lg transition-colors text-slate-500"><X size={18} /></button>
+                    </div>
+                )}
                 <form onSubmit={handleSend} className="max-w-4xl mx-auto flex items-end gap-3 rounded-[32px] bg-[#18222d] border border-white/5 p-2 pr-3 shadow-2xl focus-within:border-blue-500/50 transition-all duration-300">
                     <div className="flex-1 min-h-[48px] max-h-40 overflow-y-auto px-4 py-3">
                         <textarea

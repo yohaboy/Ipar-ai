@@ -59,11 +59,18 @@ class ChatDetailResponse(ChatResponse):
     model_config = ConfigDict(from_attributes=True)
 
 
+class GroupChatCreate(BaseModel):
+    """Request to create a group chat."""
+    agent_ids: List[int]
+    title: str = Field(..., min_length=1, max_length=100)
+
+
 # ============= Message Schemas =============
 
 class ChatMessageCreate(BaseModel):
     """Request to send a message."""
     content: str = Field(..., min_length=1)
+    reply_to_id: Optional[int] = None
 
 
 class ChatMessageResponse(BaseModel):
@@ -76,6 +83,8 @@ class ChatMessageResponse(BaseModel):
     content: str
     timestamp: datetime
     is_read: bool
+    reply_to_id: Optional[int] = None
+    replied_to_content: Optional[str] = None
     
     model_config = ConfigDict(from_attributes=True)
 

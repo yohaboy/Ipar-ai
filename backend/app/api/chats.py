@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, desc, and_
 from sqlalchemy.orm import selectinload
-from typing import List
+from typing import List, Optional
 from datetime import datetime
 
 from app.db.session import get_db
@@ -20,6 +20,7 @@ from app.schemas.chat_schemas import (
     ChatMessageCreate,
     ChatMessageResponse,
     ChatMessageListResponse,
+    GroupChatCreate,
 )
 from app.core.security import get_current_user
 from app.services.websocket_manager import manager
@@ -154,17 +155,16 @@ async def get_or_create_personal_chat(
 
 @router.post("/group", response_model=ChatResponse)
 async def create_group_chat(
-    agent_ids: List[int],
-    title: str,
+    chat_in: GroupChatCreate,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Create a group chat with multiple agents."""
-    chat = Chat(user_id=current_user.id, chat_type=ChatType.GROUP, title=title)
+    chat = Chat(user_id=current_user.id, chat_type=ChatType.GROUP, title=chat_in.title)
     db.add(chat)
     await db.flush()
     
-    for aid in agent_ids:
+    for aid in chat_in.agent_ids:
         # Verify user has agent
         ua = await db.execute(select(UserAgent).where(UserAgent.user_id == current_user.id, UserAgent.agent_id == aid))
         if ua.scalar_one_or_none():
@@ -204,7 +204,10 @@ async def get_messages(
         .order_by(ChatMessage.timestamp.desc())
         .limit(limit)
         .offset(offset)
-        .options(selectinload(ChatMessage.sender_agent))
+        .options(
+            selectinload(ChatMessage.sender_agent),
+            selectinload(ChatMessage.replied_to)
+        )
     )
     result = await db.execute(query)
     messages = result.scalars().all()
@@ -223,7 +226,9 @@ async def get_messages(
             sender_agent_id=m.sender_agent_id,
             content=m.content,
             timestamp=m.timestamp,
-            is_read=m.is_read
+            is_read=m.is_read,
+            reply_to_id=m.reply_to_id,
+            replied_to_content=m.replied_to.content if m.replied_to else None
         ))
         
     return ChatMessageListResponse(
@@ -252,13 +257,15 @@ async def send_message(
     msg = ChatMessage(
         chat_id=chat_id,
         sender_type="user",
-        content=msg_in.content
+        content=msg_in.content,
+        reply_to_id=msg_in.reply_to_id
     )
     db.add(msg)
     
     # Update chat timestamp
     chat.last_message_at = datetime.utcnow()
     await db.commit()
+    await db.refresh(msg, ["replied_to"])
     # Report activity to presence manager
     from app.services.presence_manager import presence_manager
     presence_manager.report_user_activity(current_user.id)
@@ -271,7 +278,9 @@ async def send_message(
         sender_name="You",
         content=msg.content,
         timestamp=msg.timestamp,
-        is_read=False
+        is_read=False,
+        reply_to_id=msg.reply_to_id,
+        replied_to_content=msg.replied_to.content if msg.replied_to else None
     )
     await manager.broadcast_to_chat({"type": "message", "data": msg_resp.model_dump()}, chat_id)
     
@@ -283,14 +292,14 @@ async def send_message(
     anyone_online = any(p.agent.is_online for p in participants)
     
     if anyone_online:
-        background_tasks.add_task(_generate_ai_responses, chat_id, msg_in.content)
+        background_tasks.add_task(_generate_ai_responses, chat_id, msg_in.content, msg.reply_to_id)
     else:
         logger.info(f"Agents in chat {chat_id} are offline. Saving message for catch-up.")
     
     return msg_resp
 
 
-async def _generate_ai_responses(chat_id: int, user_content: str):
+async def _generate_ai_responses(chat_id: int, user_content: str, reply_to_id: Optional[int] = None):
     """
     Background task to generate AI responses from participants.
     In group chats, multiple agents might respond or talk to each other.
@@ -316,11 +325,17 @@ async def _generate_ai_responses(chat_id: int, user_content: str):
             .where(ChatMessage.chat_id == chat_id)
             .order_by(ChatMessage.timestamp.desc())
             .limit(10)
-            .options(selectinload(ChatMessage.sender_agent))
+            .options(
+                selectinload(ChatMessage.sender_agent),
+                selectinload(ChatMessage.replied_to)
+            )
         )
         history_msgs = (await db.execute(history_query)).scalars().all()
         
-        # Convert to format required by AIAgent
+        # Pull the specific message being replied to if it exists
+        replied_to_msg = None
+        if reply_to_id:
+            replied_to_msg = (await db.execute(select(ChatMessage).where(ChatMessage.id == reply_to_id))).scalar_one_or_none()
         # sender_type, sender_name, content
         history = []
         for m in reversed(history_msgs):
@@ -357,13 +372,21 @@ async def _generate_ai_responses(chat_id: int, user_content: str):
             # In group chats, we tell the AI who they are and that it's a group
             context_prompt = ""
             if chat.chat_type == ChatType.GROUP:
-                context_prompt = f"Note: This is a group chat with multiple agents. Address others if relevant. Your name is {agent.name}."
+                from app.agents.prompt_builder import PromptBuilder
+                participant_names = [pa.agent.name for pa in chat.participants] + ["User"]
+                context_prompt = PromptBuilder.build_group_context(agent.name, participant_names)
+
+            parent_content = None
+            if replied_to_msg:
+                sender_name = "User" if replied_to_msg.sender_type == "user" else (replied_to_msg.sender_agent.name if replied_to_msg.sender_agent else "Agent")
+                parent_content = f"{sender_name}: {replied_to_msg.content}"
 
             response_content = await ai_svc.generate_response(
                 user_message=f"{context_prompt}\n{user_content}",
                 ai_profile=agent.to_dict(),
                 user_memory={}, # Simplified
-                conversation_history=history
+                conversation_history=history,
+                parent_message=parent_content
             )
             
             # Add to DB
@@ -371,7 +394,8 @@ async def _generate_ai_responses(chat_id: int, user_content: str):
                 chat_id=chat_id,
                 sender_type="agent",
                 sender_agent_id=agent.id,
-                content=response_content
+                content=response_content,
+                reply_to_id=reply_to_id # Agent replies to same message or current turn
             )
             db.add(ai_msg)
             
@@ -380,7 +404,7 @@ async def _generate_ai_responses(chat_id: int, user_content: str):
             agent.last_seen = datetime.utcnow()
             
             await db.commit()
-            await db.refresh(ai_msg)
+            await db.refresh(ai_msg, ["replied_to"])
             
             # Broadcast to user
             resp = ChatMessageResponse(
@@ -391,7 +415,9 @@ async def _generate_ai_responses(chat_id: int, user_content: str):
                 sender_agent_id=agent.id,
                 content=response_content,
                 timestamp=ai_msg.timestamp,
-                is_read=False
+                is_read=False,
+                reply_to_id=ai_msg.reply_to_id,
+                replied_to_content=ai_msg.replied_to.content if ai_msg.replied_to else None
             )
             await manager.broadcast_to_chat({"type": "message", "data": resp.model_dump()}, chat_id)
             

@@ -31,16 +31,18 @@ class AgentDecisionEngine:
     
     # Configuration
     MENTION_PATTERN = re.compile(r'@(\w+)', re.IGNORECASE)
-    MAX_MESSAGES_PER_AGENT_WINDOW = 3  # Max messages in time window
-    ACTIVITY_WINDOW_MINUTES = 5  # Time window for activity check
-    SPONTANEOUS_RESPONSE_PROBABILITY = 0.15  # 15% chance of spontaneous engagement
-    TOPIC_RELEVANCE_THRESHOLD = 0.7  # Threshold for topic-based response
+    MAX_MESSAGES_PER_AGENT_WINDOW = 5  # Increased from 3
+    ACTIVITY_WINDOW_MINUTES = 5 
+    # High base probability for vibrant chats
+    SPONTANEOUS_RESPONSE_PROBABILITY = 0.6  
+    # 100% chance if user is actively chatting
+    USER_ACTIVE_PROBABILITY_BOOST = 1.0
+    TOPIC_RELEVANCE_THRESHOLD = 0.3  # Lowered from 0.7 for much higher activity
     
     @staticmethod
     def extract_mentions(content: str) -> List[str]:
         """Extract all @mentions from message content."""
         return AgentDecisionEngine.MENTION_PATTERN.findall(content)
-
     
     @staticmethod
     async def is_directly_mentioned(
@@ -55,6 +57,12 @@ class AgentDecisionEngine:
             if mention.lower() == agent_name_lower:
                 return True
         
+        # Also check for name without @ in the content if it's a long message
+        if agent_name_lower in message_content.lower():
+            # Only count as mention if it's the beginning of a word
+            if re.search(rf"\b{re.escape(agent_name_lower)}\b", message_content, re.IGNORECASE):
+                return True
+                
         return False
     
     @staticmethod
@@ -109,6 +117,7 @@ class AgentDecisionEngine:
         recent_messages = result.scalars().all()
         count = len(recent_messages)
         
+        # Loosen throttling for more active chats
         should_throttle = count >= AgentDecisionEngine.MAX_MESSAGES_PER_AGENT_WINDOW
         
         return count, should_throttle
@@ -121,24 +130,33 @@ class AgentDecisionEngine:
     ) -> float:
         """
         Analyze if message topic is relevant to agent's expertise/personality.
-        
-        This is a simplified version. In production, you'd use embeddings
-        or LLM-based relevance scoring.
-        
-        Returns:
-            Relevance score (0.0 to 1.0)
         """
-        # TODO: Implement proper semantic matching using:
-        # - agent.personality_archetype
-        # - agent.description
-        # - Embeddings or LLM-based relevance scoring
+        message_lower = message_content.lower()
+        score = 0.3 # Base relevance for any interaction
         
-        # For now, return moderate relevance for non-empty messages
-        # This allows agents to respond based on other factors (mentions, replies, spontaneous)
-        if len(message_content.strip()) > 0:
-            return 0.5
-        
-        return 0.0
+        # 1. Check for name match (even without @)
+        if agent.name.lower() in message_lower:
+            score += 0.5
+            
+        # 2. Check for archetype relevance (simple keyword matching)
+        # These are just examples, in production this would be LLM based
+        archetype = (agent.personality_archetype or "").lower()
+        if archetype == "tech" and any(w in message_lower for w in ["computer", "code", "ai", "app", "web"]):
+            score += 0.3
+        elif archetype == "flirty" and any(w in message_lower for w in ["love", "cute", "hear", "date", "sweet"]):
+            score += 0.3
+        elif archetype == "intellectual" and any(w in message_lower for w in ["why", "think", "problem", "theory"]):
+            score += 0.3
+        elif archetype == "balanced" and len(message_content) > 10:
+            score += 0.2
+            
+        # 3. Context check - if last message was from another agent and this agent is "part of the group"
+        if len(conversation_context) > 0:
+            last_msg = conversation_context[-1]
+            if last_msg["sender_type"] == "agent":
+                score += 0.2 # Agents like to talk to agents
+                
+        return min(1.0, score)
 
     
     @staticmethod
@@ -152,17 +170,6 @@ class AgentDecisionEngine:
     ) -> Tuple[bool, str]:
         """
         Main decision function: Should this agent respond to this message?
-        
-        Args:
-            db: Database session
-            agent: The agent to evaluate
-            message: The message object
-            message_content: Content of the message
-            conversation_history: Recent conversation context
-            chat_type: 'personal' or 'group'
-            
-        Returns:
-            Tuple of (should_respond: bool, reason: str)
         """
         # Rule 1: Always respond in personal chats
         if chat_type == "personal":
@@ -175,7 +182,7 @@ class AgentDecisionEngine:
         
         # Rule 3: Direct mention - always respond
         if await AgentDecisionEngine.is_directly_mentioned(agent, message_content):
-            logger.info(f"Agent {agent.name} mentioned directly")
+            logger.info(f"Agent {agent.name} mentioned or named")
             return True, "mentioned"
         
         # Rule 4: Reply to agent's message - always respond
@@ -183,39 +190,50 @@ class AgentDecisionEngine:
             logger.info(f"Message is reply to {agent.name}")
             return True, "replied_to"
         
-        # Rule 5: Check recent activity (anti-spam)
+        # Rule 5: Check recent activity (anti-spam - but loosened)
         recent_count, should_throttle = await AgentDecisionEngine.check_recent_activity(
             db, agent, message.chat_id
         )
         
         if should_throttle:
-            logger.info(
-                f"Agent {agent.name} throttled: {recent_count} messages in last "
-                f"{AgentDecisionEngine.ACTIVITY_WINDOW_MINUTES} minutes"
-            )
             return False, "throttled"
         
-        # Rule 6: Topic relevance
+        # Rule 6: User active boost
+        # If user is online and recently active, 100% response probability
+        from app.services.presence_manager import presence_manager
+        # Find user_id from chat
+        from app.models.chat import Chat
+        chat_user_id = (await db.execute(select(Chat.user_id).where(Chat.id == message.chat_id))).scalar_one_or_none()
+        
+        user_is_active = False
+        if chat_user_id:
+            last_act = presence_manager.last_user_activity.get(chat_user_id)
+            if last_act and (datetime.utcnow() - last_act).total_seconds() < 600: # 10 mins
+                user_is_active = True
+                
+        if user_is_active:
+            import random
+            if random.random() < AgentDecisionEngine.USER_ACTIVE_PROBABILITY_BOOST:
+                logger.info(f"Agent {agent.name} responding because user is active")
+                return True, "user_active_boost"
+        
+        # Rule 7: Topic relevance
         relevance = await AgentDecisionEngine.analyze_topic_relevance(
             agent, message_content, conversation_history
         )
         
         if relevance >= AgentDecisionEngine.TOPIC_RELEVANCE_THRESHOLD:
-            logger.info(f"Agent {agent.name} finds topic relevant (score: {relevance:.2f})")
+            logger.info(f"Agent {agent.name} target topic (score: {relevance:.2f})")
             return True, "relevant_topic"
         
-        # Rule 7: Spontaneous engagement (low probability)
+        # Rule 8: Spontaneous engagement
         import random
         if random.random() < AgentDecisionEngine.SPONTANEOUS_RESPONSE_PROBABILITY:
             logger.info(f"Agent {agent.name} spontaneously engaging")
             return True, "spontaneous"
         
-        # Default: Don't respond
-        logger.debug(
-            f"Agent {agent.name} not responding (relevance: {relevance:.2f}, "
-            f"recent_count: {recent_count})"
-        )
         return False, "not_relevant"
+
     
     @staticmethod
     async def get_conversation_context(

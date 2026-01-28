@@ -93,9 +93,13 @@ class WebSocketService {
 
             case 'typing':
                 if (msg.data.chat_id === store.activeChatId) {
-                    store.setTyping(msg.data.is_typing);
+                    const entityId = msg.data.agent_id || msg.data.user_id;
+                    if (entityId) {
+                        store.setEntityTyping(entityId, msg.data.is_typing);
+                    }
                 }
                 break;
+
 
             case 'subscribed':
                 console.log(`Successfully subscribed to chat ${msg.data.chat_id}`);

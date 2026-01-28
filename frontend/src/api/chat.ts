@@ -73,7 +73,16 @@ export const agentsApi = {
     getDetails: (agentId: number) => api.get<Agent>(`/agents/${agentId}`),
     addToMy: (agentId: number) => api.post<Agent>(`/agents/my?agent_id=${agentId}`),
     getPresence: (agentId: number) => api.get<{ is_online: boolean, status_text: string, last_seen: string }>(`/agents/${agentId}/presence`),
+    updatePresence: (agentId: number, isOnline: boolean) => api.patch<{
+        agent_id: number,
+        is_online: boolean,
+        catchup_stats?: {
+            messages_reviewed: number,
+            responses_generated: number
+        }
+    }>(`/agents/${agentId}/presence`, null, { params: { is_online: isOnline } }),
 };
+
 
 export const chatsApi = {
     list: () => api.get<Chat[]>('/chats'),

@@ -163,8 +163,26 @@ export const Sidebar: React.FC = () => {
                                             {chat.chat_type === 'group' ? <Hash size={20} /> : chat.title[0]}
                                         </div>
                                         {chat.chat_type === 'personal' && presence && (
-                                            <div className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-[2px] border-telegram-sidebar ${presence.is_online ? 'bg-green-400 shadow-[0_0_8px_rgba(74,222,128,0.5)]' : 'bg-slate-500'
-                                                }`}></div>
+                                            <div
+                                                onClick={async (e) => {
+                                                    e.stopPropagation();
+                                                    if (!agentId) return;
+                                                    try {
+                                                        const res = await agentsApi.updatePresence(agentId, !presence.is_online);
+                                                        updateAgentPresence(agentId, {
+                                                            is_online: res.data.is_online,
+                                                            status_text: res.data.is_online ? 'Online' : 'Offline'
+                                                        });
+                                                        // If bringing online, might have catchup stats
+                                                        if (res.data.catchup_stats?.responses_generated) {
+                                                            console.log(`Agent ${agentId} caught up with ${res.data.catchup_stats.responses_generated} responses`);
+                                                        }
+                                                    } catch (err) {
+                                                        console.error('Failed to update presence', err);
+                                                    }
+                                                }}
+                                                className={`absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full border-[2.5px] border-telegram-sidebar cursor-pointer hover:scale-125 transition-all shadow-lg ${presence.is_online ? 'bg-green-400 shadow-green-500/50' : 'bg-slate-500'
+                                                    }`}></div>
                                         )}
                                     </div>
 
@@ -189,6 +207,7 @@ export const Sidebar: React.FC = () => {
                                             )}
                                         </div>
                                     </div>
+
                                 </div>
                             </div>
                         );

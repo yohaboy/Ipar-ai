@@ -9,7 +9,8 @@ export const ChatContainer: React.FC = () => {
     const {
         activeChatId, messages, syncMessages,
         addMessage, chats, activeAgentPresence,
-        myAgents, isTyping
+        myAgents, typingEntities, activeChatParticipants,
+        setActiveChatParticipants
     } = useChatStore();
 
     const [inputValue, setInputValue] = useState('');
@@ -24,9 +25,13 @@ export const ChatContainer: React.FC = () => {
 
     const activeChat = chats.find(c => c.id === activeChatId);
 
-    // Heuristic for finding agent in personal chat
-    const activeAgent = activeChat?.chat_type === 'personal'
-        ? myAgents.find(a => activeChat.title.includes(a.name))
+    // Accurate agent identification using participants
+    const activeAgentParticipant = activeChat?.chat_type === 'personal'
+        ? activeChatParticipants[0]
+        : null;
+
+    const activeAgent = activeAgentParticipant
+        ? myAgents.find(a => a.id === activeAgentParticipant.agent_id)
         : null;
 
     const presence = activeAgent ? activeAgentPresence[activeAgent.id] : null;
@@ -34,20 +39,25 @@ export const ChatContainer: React.FC = () => {
     const fetchMessages = useCallback(async () => {
         if (!activeChatId) return;
         try {
-            const res = await chatsApi.getMessages(activeChatId);
-            // syncMessages merges history with anything that arrived via WS
-            syncMessages(res.data.messages.reverse());
+            // Fetch messages and details in parallel
+            const [msgRes, detailRes] = await Promise.all([
+                chatsApi.getMessages(activeChatId),
+                chatsApi.getDetails(activeChatId)
+            ]);
+
+            syncMessages(msgRes.data.messages.reverse());
+            setActiveChatParticipants(detailRes.data.participants);
             setIsInitialLoad(false);
         } catch (err) {
-            console.error('Failed to load messages', err);
+            console.error('Failed to load chat data', err);
         }
-    }, [activeChatId, syncMessages]);
+    }, [activeChatId, syncMessages, setActiveChatParticipants]);
 
     useEffect(() => {
         setIsInitialLoad(true);
         fetchMessages();
-        // No polling! relying on WS now.
     }, [activeChatId, fetchMessages]);
+
 
     useEffect(() => {
         if (isInitialLoad) {
@@ -146,10 +156,14 @@ export const ChatContainer: React.FC = () => {
                         <h3 className="font-bold text-white tracking-tight text-lg">{activeChat?.title}</h3>
                         <p className={`text-[11px] font-bold uppercase tracking-[0.15em] ${presence?.is_online || activeChat?.chat_type === 'group' ? 'text-blue-400' : 'text-slate-500'}`}>
                             {activeChat?.chat_type === 'group'
-                                ? `${activeChat.participant_count} Synchronized Entities`
+                                ? (() => {
+                                    const onlineCount = activeChatParticipants.filter(p => activeAgentPresence[p.agent_id]?.is_online).length;
+                                    return `${activeChat.participant_count} Synchronized Entities | ${onlineCount} Online`;
+                                })()
                                 : (presence?.status_text || 'Transmission Secure')
                             }
                         </p>
+
                     </div>
                 </div>
                 <div className="flex items-center gap-2 text-slate-400">
@@ -221,16 +235,22 @@ export const ChatContainer: React.FC = () => {
             </main>
 
             {/* Floating Indicators */}
-            {isTyping && (
+            {typingEntities.size > 0 && (
                 <div className="absolute bottom-32 left-8 z-30 flex items-center gap-2 bg-[#121b26]/80 backdrop-blur-md px-4 py-2 rounded-2xl border border-white/5 animate-slide-in-bottom">
                     <div className="flex gap-1">
                         <span className="w-1.5 h-1.5 bg-blue-500 rounded-full animate-bounce"></span>
                         <span className="w-1.5 h-1.5 bg-blue-500 rounded-full animate-bounce delay-100"></span>
                         <span className="w-1.5 h-1.5 bg-blue-500 rounded-full animate-bounce delay-200"></span>
                     </div>
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Agent processing...</span>
+                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                        {Array.from(typingEntities).map(id => {
+                            const agent = myAgents.find(a => a.id === id);
+                            return agent ? agent.name : 'Unknown';
+                        }).join(', ')} processing...
+                    </span>
                 </div>
             )}
+
 
             {showScrollBottom && (
                 <button

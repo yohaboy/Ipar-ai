@@ -7,9 +7,10 @@ import { Search, MoreVertical, Phone, Video } from 'lucide-react';
 interface OnlineStatusProps {
     aiName: string;
     isOnline: boolean;
+    statusText?: string;
 }
 
-export const OnlineStatus: React.FC<OnlineStatusProps> = ({ aiName, isOnline }: OnlineStatusProps) => {
+export const OnlineStatus: React.FC<OnlineStatusProps> = ({ aiName, isOnline, statusText }: OnlineStatusProps) => {
     return (
         <div className="h-16 bg-telegram-sidebar/80 backdrop-blur-md border-b border-white/5 flex items-center justify-between px-4 sticky top-0 z-10">
             <div className="flex items-center gap-3">
@@ -19,10 +20,11 @@ export const OnlineStatus: React.FC<OnlineStatusProps> = ({ aiName, isOnline }: 
                 <div className="flex flex-col">
                     <h2 className="text-[15px] font-semibold text-white leading-tight">{aiName}</h2>
                     <span className="text-[13px] text-telegram-accent leading-tight">
-                        {isOnline ? 'online' : 'last seen recently'}
+                        {statusText || (isOnline ? 'online' : 'offline')}
                     </span>
                 </div>
             </div>
+
 
             <div className="flex items-center gap-4 text-gray-400">
                 <Search size={21} className="cursor-pointer hover:text-white transition-colors" />

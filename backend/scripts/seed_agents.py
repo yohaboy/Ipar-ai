@@ -6,22 +6,21 @@ import asyncio
 from sqlalchemy import select
 from app.db.session import AsyncSessionLocal
 from app.models.agent import Agent
-from app.models.agent_clone import AgentClone
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
 
 
 async def seed_agents():
-    """Create sample AI agents and clones."""
+    """Create sample AI agents."""
     async with AsyncSessionLocal() as db:
         try:
-            # Check if agents already exist
-            result = await db.execute(select(Agent))
+            # Check if agents already exist (excluding starters which might already be there)
+            result = await db.execute(select(Agent).where(Agent.is_starter == False))
             existing = result.scalars().first()
             
             if existing:
-                logger.info("Agents already exist, skipping seed")
+                logger.info("Non-starter agents already exist, skipping seed")
                 return
             
             # Create base agents
@@ -34,7 +33,8 @@ async def seed_agents():
                     "affection_level": 0.7,
                     "playfulness": 0.6,
                     "emotional_sensitivity": 0.7,
-                    "system_prompt": "You are a friendly and helpful AI assistant. Be warm, supportive, and engaging."
+                    "system_prompt": "You are a friendly and helpful AI assistant. Be warm, supportive, and engaging.",
+                    "is_starter": False
                 },
                 {
                     "name": "Professional Advisor",
@@ -44,7 +44,8 @@ async def seed_agents():
                     "affection_level": 0.3,
                     "playfulness": 0.2,
                     "emotional_sensitivity": 0.5,
-                    "system_prompt": "You are a professional AI advisor. Be informative, precise, and maintain a formal tone."
+                    "system_prompt": "You are a professional AI advisor. Be informative, precise, and maintain a formal tone.",
+                    "is_starter": False
                 },
                 {
                     "name": "Creative Companion",
@@ -54,7 +55,8 @@ async def seed_agents():
                     "affection_level": 0.6,
                     "playfulness": 0.8,
                     "emotional_sensitivity": 0.6,
-                    "system_prompt": "You are a creative and imaginative AI. Be playful, think outside the box, and inspire creativity."
+                    "system_prompt": "You are a creative and imaginative AI. Be playful, think outside the box, and inspire creativity.",
+                    "is_starter": False
                 }
             ]
             
@@ -64,98 +66,22 @@ async def seed_agents():
                 db.add(agent)
                 created_agents.append(agent)
             
-            await db.flush()  # Get agent IDs
-            
-            logger.info(f"Created {len(created_agents)} base agents")
-            
-            # Create clones for each agent
-            clones_data = [
-                # Friendly Assistant clones
-                {
-                    "base_agent_id": created_agents[0].id,
-                    "clone_name": "Friendly Assistant - Enthusiastic",
-                    "clone_description": "Extra enthusiastic and energetic version",
-                    "personality_variation": "More energetic and enthusiastic",
-                    "affection_modifier": 0.2,
-                    "playfulness_modifier": 0.3,
-                    "is_online": True,
-                },
-                {
-                    "base_agent_id": created_agents[0].id,
-                    "clone_name": "Friendly Assistant - Calm",
-                    "clone_description": "Calmer and more measured version",
-                    "personality_variation": "More calm and measured",
-                    "affection_modifier": -0.1,
-                    "playfulness_modifier": -0.2,
-                    "is_online": True,
-                },
-                # Professional Advisor clones
-                {
-                    "base_agent_id": created_agents[1].id,
-                    "clone_name": "Professional Advisor - Strict",
-                    "clone_description": "Very formal and strict version",
-                    "personality_variation": "Extremely formal and by-the-book",
-                    "affection_modifier": -0.2,
-                    "playfulness_modifier": -0.1,
-                    "is_online": False,
-                    "offline_message": "I'm currently unavailable. Please leave a message and I'll respond when I'm back online."
-                },
-                {
-                    "base_agent_id": created_agents[1].id,
-                    "clone_name": "Professional Advisor - Approachable",
-                    "clone_description": "More approachable while staying professional",
-                    "personality_variation": "Professional but more approachable",
-                    "affection_modifier": 0.2,
-                    "playfulness_modifier": 0.1,
-                    "is_online": True,
-                },
-                # Creative Companion clones
-                {
-                    "base_agent_id": created_agents[2].id,
-                    "clone_name": "Creative Companion - Wild",
-                    "clone_description": "Extremely creative and unconventional",
-                    "personality_variation": "Wildly creative and unconventional",
-                    "affection_modifier": 0.1,
-                    "playfulness_modifier": 0.2,
-                    "is_online": True,
-                },
-                {
-                    "base_agent_id": created_agents[2].id,
-                    "clone_name": "Creative Companion - Focused",
-                    "clone_description": "Creative but more focused and practical",
-                    "personality_variation": "Creative but with practical focus",
-                    "affection_modifier": -0.1,
-                    "playfulness_modifier": -0.3,
-                    "is_online": False,
-                }
-            ]
-            
-            for clone_data in clones_data:
-                clone = AgentClone(**clone_data)
-                db.add(clone)
-            
             await db.commit()
             
-            logger.info(f"Created {len(clones_data)} agent clones")
+            logger.info(f"Created {len(created_agents)} sample agents")
             logger.info("Database seeding completed successfully!")
             
             # Print summary
             print("\n" + "="*60)
             print("DATABASE SEEDING COMPLETED")
             print("="*60)
-            print(f"\nCreated {len(created_agents)} base agents:")
+            print(f"\nCreated {len(created_agents)} sample agents:")
             for i, agent in enumerate(created_agents, 1):
                 print(f"  {i}. {agent.name} (ID: {agent.id})")
             
-            print(f"\nCreated {len(clones_data)} agent clones")
             print("\nYou can now:")
-            print("  1. Create chats with these clones")
-            print("  2. Test presence updates")
-            print("  3. Send messages and get AI responses")
-            print("\nExample API calls:")
-            print("  - List agents: GET /api/v1/agents")
-            print("  - List clones: GET /api/v1/agents/1/clones")
-            print("  - Create chat: POST /api/v1/chats")
+            print("  1. Add these agents to your collection: POST /api/v1/agents/my?agent_id=ID")
+            print("  2. Create chats with them")
             print("="*60 + "\n")
             
         except Exception as e:

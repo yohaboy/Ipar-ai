@@ -44,6 +44,12 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(presence_manager.start_loop())
         logger.info("Presence manager started")
         
+        # Seed starter agents
+        from app.db.init_db import seed_starter_agents
+        from app.db.session import AsyncSessionLocal
+        async with AsyncSessionLocal() as db:
+            await seed_starter_agents(db)
+            
     except Exception as e:
         logger.error(f"Failed to initialize services: {e}", exc_info=True)
         raise

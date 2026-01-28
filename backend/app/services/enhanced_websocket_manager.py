@@ -61,17 +61,27 @@ class EnhancedConnectionManager:
         # Important: No broadcast on connect.
         # Missed messages are handled via explicit re-sync on the frontend.
     
-    def disconnect(self, websocket: WebSocket, user_id: int):
-        """Remove connection and cleanup in-memory state."""
+    async def disconnect(self, websocket: WebSocket, user_id: int):
+        """
+        Remove connection and cleanup in-memory state.
+        Mobile-First: Automatically reconciles typing states if user disappears.
+        """
         user_id = int(user_id)
         if user_id in self.active_connections:
             self.active_connections[user_id].discard(websocket)
+            
+            # If this was the user's last connection, cleanup all state
             if not self.active_connections[user_id]:
                 del self.active_connections[user_id]
                 
-                # Cleanup typing states for this user
+                # RECONCILE TYPING: If user was typing, notify participants they stopped
+                # This handles mobile apps getting killed or losing network
                 keys_to_del = [k for k in self.typing_states.keys() if k[1] == user_id]
                 for k in keys_to_del:
+                    chat_id = k[0]
+                    if self.typing_states[k] is True:
+                         # Send the "Stopped" signal to the room
+                         await self.broadcast_typing_indicator(chat_id, user_id, False)
                     del self.typing_states[k]
 
                 # Cleanup subscriptions
@@ -80,7 +90,9 @@ class EnhancedConnectionManager:
                         if chat_id in self.chat_subscriptions:
                             self.chat_subscriptions[chat_id].discard(user_id)
                     del self.user_chats[user_id]
-        logger.debug(f"User {user_id} link severed.")
+        
+        logger.debug(f"User {user_id} link severed. State reconciled.")
+
 
     async def subscribe_to_chat(self, user_id: int, chat_id: int):
         """Subscribe user to targeted chat events."""

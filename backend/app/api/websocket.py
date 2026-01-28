@@ -134,4 +134,4 @@ async def websocket_endpoint(
     except Exception as e:
         logger.error(f"WebSocket error for user {user_id}: {e}")
     finally:
-        manager.disconnect(websocket, user_id)
+        await manager.disconnect(websocket, user_id)

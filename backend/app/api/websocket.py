@@ -3,7 +3,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query
 from sqlalchemy import select, and_
 import json
 
-from app.services.websocket_manager import manager
+from app.services.enhanced_websocket_manager import enhanced_manager as manager
 from app.core.logging import get_logger
 from app.models.chat import Chat
 
@@ -53,6 +53,12 @@ async def websocket_endpoint(
                 chat_id = message.get("chat_id")
                 
                 if action == "subscribe" and chat_id:
+                    try:
+                        chat_id = int(chat_id)
+                    except (ValueError, TypeError):
+                        await websocket.send_json({"type": "error", "data": {"message": "Invalid chat_id"}})
+                        continue
+
                     # Verify user is owner of this chat
                     from app.db.session import AsyncSessionLocal
                     async with AsyncSessionLocal() as db:
@@ -68,12 +74,12 @@ async def websocket_endpoint(
                         chat = result.scalar_one_or_none()
                         
                         if chat:
-                            manager.subscribe_to_chat(user_id, chat_id)
+                            await manager.subscribe_to_chat(user_id, chat_id)
                             await websocket.send_json({
                                 "type": "subscribed",
                                 "data": {"chat_id": chat_id}
                             })
-                            logger.debug(f"User {user_id} subscribed to chat {chat_id}")
+                            logger.info(f"User {user_id} successfully subscribed to chat {chat_id}")
                         else:
                             await websocket.send_json({
                                 "type": "error",

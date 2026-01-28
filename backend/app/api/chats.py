@@ -23,7 +23,7 @@ from app.schemas.chat_schemas import (
     GroupChatCreate,
 )
 from app.core.security import get_current_user
-from app.services.websocket_manager import manager
+from app.services.enhanced_websocket_manager import enhanced_manager as manager
 from app.agents.ai_agent import AIAgent
 from app.core.logging import get_logger
 
@@ -282,7 +282,7 @@ async def send_message(
         reply_to_id=msg.reply_to_id,
         replied_to_content=msg.replied_to.content if msg.replied_to else None
     )
-    await manager.broadcast_to_chat({"type": "message", "data": msg_resp.model_dump()}, chat_id)
+    await manager.broadcast_to_chat({"type": "message", "data": msg_resp.model_dump(mode='json')}, chat_id)
     
     # Trigger AI response ONLY if at least one agent is online
     # Load participants to check status
@@ -308,121 +308,145 @@ async def _generate_ai_responses(chat_id: int, user_content: str, reply_to_id: O
     import asyncio
     import random
     
-    async with AsyncSessionLocal() as db:
-        # Load chat with participants and agents
-        query = (
-            select(Chat)
-            .where(Chat.id == chat_id)
-            .options(selectinload(Chat.participants).selectinload(ChatParticipant.agent))
-        )
-        chat = (await db.execute(query)).scalar_one_or_none()
-        if not chat:
-            return
-
-        # Fetch recent history for context
-        history_query = (
-            select(ChatMessage)
-            .where(ChatMessage.chat_id == chat_id)
-            .order_by(ChatMessage.timestamp.desc())
-            .limit(10)
-            .options(
-                selectinload(ChatMessage.sender_agent),
-                selectinload(ChatMessage.replied_to)
+    chat_id = int(chat_id)
+    try:
+        async with AsyncSessionLocal() as db:
+            # Load chat with participants and agents
+            query = (
+                select(Chat)
+                .where(Chat.id == chat_id)
+                .options(selectinload(Chat.participants).selectinload(ChatParticipant.agent))
             )
-        )
-        history_msgs = (await db.execute(history_query)).scalars().all()
-        
-        # Pull the specific message being replied to if it exists
-        replied_to_msg = None
-        if reply_to_id:
-            replied_to_msg = (await db.execute(select(ChatMessage).where(ChatMessage.id == reply_to_id))).scalar_one_or_none()
-        # sender_type, sender_name, content
-        history = []
-        for m in reversed(history_msgs):
-            sender_name = "User" if m.sender_type == "user" else (m.sender_agent.name if m.sender_agent else "Agent")
-            history.append({
-                "role": "user" if m.sender_type == "user" else "assistant",
-                "content": f"{sender_name}: {m.content}" if chat.chat_type == ChatType.GROUP else m.content
-            })
+            chat = (await db.execute(query)).scalar_one_or_none()
+            if not chat:
+                return
 
-        # Determine who should respond
-        active_participants = [p for p in chat.participants if p.agent.is_online]
-        if not active_participants:
-            return
-
-        # In personal chat, only one agent responds
-        # In group chat, maybe 1-2 agents respond
-        responders = []
-        if chat.chat_type == ChatType.PERSONAL:
-            responders = [active_participants[0]]
-        else:
-            # Group chat: Agents might talk to the user or each other
-            random.shuffle(active_participants)
-            # 1 to 2 agents might jump in
-            count = random.randint(1, min(2, len(active_participants)))
-            responders = active_participants[:count]
-
-        for p in responders:
-            agent = p.agent
-            
-            # Artificial delay for realism
-            await asyncio.sleep(random.uniform(1.0, 3.0))
-            
-            # Generate response
-            # In group chats, we tell the AI who they are and that it's a group
-            context_prompt = ""
-            if chat.chat_type == ChatType.GROUP:
-                from app.agents.prompt_builder import PromptBuilder
-                participant_names = [pa.agent.name for pa in chat.participants] + ["User"]
-                context_prompt = PromptBuilder.build_group_context(agent.name, participant_names)
-
-            parent_content = None
-            if replied_to_msg:
-                sender_name = "User" if replied_to_msg.sender_type == "user" else (replied_to_msg.sender_agent.name if replied_to_msg.sender_agent else "Agent")
-                parent_content = f"{sender_name}: {replied_to_msg.content}"
-
-            response_content = await ai_svc.generate_response(
-                user_message=f"{context_prompt}\n{user_content}",
-                ai_profile=agent.to_dict(),
-                user_memory={}, # Simplified
-                conversation_history=history,
-                parent_message=parent_content
+            # Fetch recent history for context
+            history_query = (
+                select(ChatMessage)
+                .where(ChatMessage.chat_id == chat_id)
+                .order_by(ChatMessage.timestamp.desc())
+                .limit(10)
+                .options(
+                    selectinload(ChatMessage.sender_agent),
+                    selectinload(ChatMessage.replied_to)
+                )
             )
+            history_msgs = (await db.execute(history_query)).scalars().all()
             
-            # Add to DB
-            ai_msg = ChatMessage(
-                chat_id=chat_id,
-                sender_type="agent",
-                sender_agent_id=agent.id,
-                content=response_content,
-                reply_to_id=reply_to_id # Agent replies to same message or current turn
-            )
-            db.add(ai_msg)
+            # Pull the specific message being replied to if it exists
+            replied_to_msg = None
+            if reply_to_id:
+                replied_to_msg = (await db.execute(select(ChatMessage).where(ChatMessage.id == reply_to_id))).scalar_one_or_none()
             
-            # Update last activity
-            chat.last_message_at = datetime.utcnow()
-            agent.last_seen = datetime.utcnow()
-            
-            await db.commit()
-            await db.refresh(ai_msg, ["replied_to"])
-            
-            # Broadcast to user
-            resp = ChatMessageResponse(
-                id=ai_msg.id,
-                chat_id=chat_id,
-                sender_type="agent",
-                sender_name=agent.name,
-                sender_agent_id=agent.id,
-                content=response_content,
-                timestamp=ai_msg.timestamp,
-                is_read=False,
-                reply_to_id=ai_msg.reply_to_id,
-                replied_to_content=ai_msg.replied_to.content if ai_msg.replied_to else None
-            )
-            await manager.broadcast_to_chat({"type": "message", "data": resp.model_dump()}, chat_id)
-            
-            # Update history for the next agent in this turn
-            history.append({
-                "role": "assistant",
-                "content": f"{agent.name}: {response_content}" if chat.chat_type == ChatType.GROUP else response_content
-            })
+            # sender_type, sender_name, content
+            history = []
+            for m in reversed(history_msgs):
+                sender_name = "User" if m.sender_type == "user" else (m.sender_agent.name if m.sender_agent else "Agent")
+                history.append({
+                    "role": "user" if m.sender_type == "user" else "assistant",
+                    "content": f"{sender_name}: {m.content}" if chat.chat_type == ChatType.GROUP else m.content
+                })
+
+            # Determine who should respond
+            active_participants = [p for p in chat.participants if p.agent.is_online]
+            if not active_participants:
+                return
+
+            # In personal chat, only one agent responds
+            # In group chat, maybe 1-2 agents respond
+            responders = []
+            if chat.chat_type == ChatType.PERSONAL:
+                responders = [active_participants[0]]
+            else:
+                # Group chat: Agents might talk to the user or each other
+                random.shuffle(active_participants)
+                count = random.randint(1, min(2, len(active_participants)))
+                responders = active_participants[:count]
+
+            for p in responders:
+                agent = p.agent
+                
+                # Show typing indicator
+                await manager.broadcast_typing_indicator(chat_id, agent.id, True)
+                
+                # Artificial delay for realism
+                await asyncio.sleep(random.uniform(1.5, 3.0))
+                
+                # Generate response
+                context_prompt = ""
+                if chat.chat_type == ChatType.GROUP:
+                    from app.agents.prompt_builder import PromptBuilder
+                    participant_names = [pa.agent.name for pa in chat.participants] + ["User"]
+                    context_prompt = PromptBuilder.build_group_context(agent.name, participant_names)
+
+                parent_content = None
+                if replied_to_msg:
+                    sender_name = "User" if replied_to_msg.sender_type == "user" else (replied_to_msg.sender_agent.name if replied_to_msg.sender_agent else "Agent")
+                    parent_content = f"{sender_name}: {replied_to_msg.content}"
+
+                response_content = await ai_svc.generate_response(
+                    user_message=f"{context_prompt}\n{user_content}",
+                    ai_profile=agent.to_dict(),
+                    user_memory={}, # Simplified
+                    conversation_history=history,
+                    parent_message=parent_content
+                )
+                
+                # Add to DB
+                ai_msg = ChatMessage(
+                    chat_id=chat_id,
+                    sender_type="agent",
+                    sender_agent_id=agent.id,
+                    content=response_content,
+                    reply_to_id=reply_to_id # Agent replies to same message or current turn
+                )
+                db.add(ai_msg)
+                
+                # Update last activity
+                chat.last_message_at = datetime.utcnow()
+                agent.last_seen = datetime.utcnow()
+                
+                await db.commit()
+                await db.refresh(ai_msg, ["replied_to"])
+                
+                # Stop typing behavior
+                await manager.broadcast_typing_indicator(chat_id, agent.id, False)
+
+                # Format response for broadcast
+                resp = ChatMessageResponse(
+                    id=ai_msg.id,
+                    chat_id=chat_id,
+                    sender_type="agent",
+                    sender_name=agent.name,
+                    sender_agent_id=agent.id,
+                    content=response_content,
+                    timestamp=ai_msg.timestamp,
+                    is_read=False,
+                    reply_to_id=ai_msg.reply_to_id,
+                    replied_to_content=ai_msg.replied_to.content if ai_msg.replied_to else None
+                )
+
+                # Broadcast to user with explicit JSON serialization
+                message_data = {
+                    "type": "message",
+                    "data": resp.model_dump(mode='json')
+                }
+                await manager.broadcast_to_chat(message_data, chat_id)
+                logger.info(f"Broadcasted AI response from {agent.name} to chat {chat_id}")
+                
+                # Update history for the next agent in this turn
+                history.append({
+                    "role": "assistant",
+                    "content": f"{agent.name}: {response_content}" if chat.chat_type == ChatType.GROUP else response_content
+                })
+
+    except Exception as e:
+        logger.error(f"Error in background AI task for {chat_id}: {e}", exc_info=True)
+        # Attempt cleanup of indicators
+        try:
+            await manager.broadcast_typing_indicator(chat_id, 0, False)
+        except:
+            pass
+
+

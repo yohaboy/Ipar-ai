@@ -24,7 +24,7 @@ export const Dashboard: React.FC = () => {
         }
     }, [activeChatId]);
     return (
-        <div className="flex h-screen w-full bg-[#0f172a] text-white overflow-hidden">
+        <div className="flex h-screen w-full bg-telegram-bg text-white overflow-hidden">
             {/* Sidebar */}
             <Sidebar />
 

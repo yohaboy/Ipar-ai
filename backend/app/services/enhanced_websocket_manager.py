@@ -37,10 +37,7 @@ class EnhancedConnectionManager:
         if self._pubsub_initialized:
             return
         
-        # Subscribe to global presence channel
-        await pubsub_manager.subscribe_to_presence(self._handle_presence_broadcast)
-        
-        logger.info("WebSocket manager initialized with Redis Pub/Sub")
+        logger.info("WebSocket manager initialized and ready for chat events")
         self._pubsub_initialized = True
     
     async def connect(self, websocket: WebSocket, user_id: int):
@@ -79,12 +76,15 @@ class EnhancedConnectionManager:
         Subscribe a user to a chat room.
         Also subscribes to Redis channel for cross-instance messages.
         """
+        chat_id = int(chat_id)
         if chat_id not in self.chat_subscriptions:
             self.chat_subscriptions[chat_id] = set()
+            
             # Subscribe to Redis channel for this chat
+            from functools import partial
             await pubsub_manager.subscribe_to_chat(
                 chat_id, 
-                lambda msg: self._handle_chat_broadcast(chat_id, msg)
+                partial(self._handle_chat_broadcast, chat_id)
             )
         
         self.chat_subscriptions[chat_id].add(user_id)
@@ -93,89 +93,92 @@ class EnhancedConnectionManager:
             self.user_chats[user_id] = set()
         
         self.user_chats[user_id].add(chat_id)
-        logger.debug(f"User {user_id} subscribed to chat {chat_id}")
+        logger.info(f"User {user_id} subscribed to chat {chat_id}")
     
     def unsubscribe_from_chat(self, user_id: int, chat_id: int):
         """Unsubscribe a user from a chat room."""
+        chat_id = int(chat_id)
         if chat_id in self.chat_subscriptions:
             self.chat_subscriptions[chat_id].discard(user_id)
         
         if user_id in self.user_chats:
             self.user_chats[user_id].discard(chat_id)
         
-        logger.debug(f"User {user_id} unsubscribed from chat {chat_id}")
+        logger.info(f"User {user_id} unsubscribed from chat {chat_id}")
     
     async def send_personal_message(self, message: dict, user_id: int):
         """Send a message to a specific user (all their connections on THIS instance)."""
         if user_id in self.active_connections:
-            disconnected = set()
+            # Ensure message is JSON serializable (handles datetimes, etc.)
+            from fastapi.encoders import jsonable_encoder
+            safe_message = jsonable_encoder(message)
             
-            for connection in self.active_connections[user_id]:
+            connections = list(self.active_connections[user_id])
+            for connection in connections:
                 try:
-                    await connection.send_json(message)
+                    await connection.send_json(safe_message)
+                    logger.debug(f"Direct WS delivery success to user {user_id}")
                 except Exception as e:
                     logger.error(f"Error sending message to user {user_id}: {e}")
-                    disconnected.add(connection)
-            
-            # Clean up disconnected connections
-            for conn in disconnected:
-                self.active_connections[user_id].discard(conn)
+                    self.active_connections[user_id].discard(connection)
     
     async def broadcast_to_chat(self, message: dict, chat_id: int, exclude_user_id: int = None):
         """
         Broadcast a message to all users in a chat room.
         Uses Redis Pub/Sub to reach users on other instances.
         """
-        # Publish to Redis for cross-instance delivery
+        chat_id = int(chat_id)
+        # Create a copy to prevent mutation side-effects from Redis metadata
+        local_payload = message.copy()
+        
+        # 1. Deliver to other instances via Redis
         await pubsub_manager.publish_chat_message(chat_id, message)
         
-        # Also deliver locally (for users on this instance)
-        await self._deliver_to_local_chat_subscribers(chat_id, message, exclude_user_id)
+        # 2. Also deliver locally (for users on THIS instance)
+        await self._deliver_to_local_chat_subscribers(chat_id, local_payload, exclude_user_id)
     
     async def _deliver_to_local_chat_subscribers(self, chat_id: int, message: dict, exclude_user_id: int = None):
         """Deliver message to local subscribers only."""
+        chat_id = int(chat_id)
         if chat_id not in self.chat_subscriptions:
+            logger.debug(f"No local subscribers for chat {chat_id}")
             return
         
-        for user_id in self.chat_subscriptions[chat_id]:
+        subscriber_ids = list(self.chat_subscriptions[chat_id])
+        logger.info(f"Broadcasting to {len(subscriber_ids)} local subscribers in chat {chat_id}")
+        
+        for user_id in subscriber_ids:
             if exclude_user_id and user_id == exclude_user_id:
                 continue
             
             await self.send_personal_message(message, user_id)
+
+
     
     async def _handle_chat_broadcast(self, chat_id: int, message: dict):
         """
-        Handler for Redis Pub/Sub chat messages.
+        Handler for Redis Pub/Sub chat messages, presence updates, and typing indicators.
         Delivers messages received from other instances to local subscribers.
         """
-        # Extract the actual message data
-        if message.get('type') == 'message':
+        msg_type = message.get('type')
+        if msg_type in ('message', 'typing', 'offline_message', 'presence'):
             await self._deliver_to_local_chat_subscribers(chat_id, message)
-    
-    async def _handle_presence_broadcast(self, message: dict):
-        """
-        Handler for Redis Pub/Sub presence updates.
-        Broadcasts to all relevant local connections.
-        """
-        if message.get('type') == 'presence':
-            agent_id = message.get('agent_id')
-            
-            # Find all chats with this agent and broadcast to subscribers
-            # This would require a lookup - for now, broadcast to all connections
-            for user_id in self.active_connections.keys():
-                await self.send_personal_message(message, user_id)
-    
-    async def broadcast_presence_update(self, agent_id: int, is_online: bool, last_seen: datetime):
-        """Broadcast presence update via Redis Pub/Sub."""
-        await pubsub_manager.publish_presence_update(
-            agent_id=agent_id,
-            is_online=is_online,
-            last_seen=last_seen.isoformat()
-        )
     
     async def broadcast_typing_indicator(self, chat_id: int, user_id: int, is_typing: bool):
         """Broadcast typing indicator via Redis Pub/Sub."""
-        await pubsub_manager.publish_typing_indicator(chat_id, user_id, is_typing)
+        message = {
+            "type": "typing",
+            "data": {
+                "chat_id": chat_id,
+                "user_id": user_id,
+                "is_typing": is_typing,
+            }
+        }
+        # Deliver locally
+        await self._deliver_to_local_chat_subscribers(chat_id, message, exclude_user_id=user_id)
+        # Deliver to other instances via principal chat channel
+        await pubsub_manager.publish_chat_message(chat_id, message)
+
     
     async def send_read_receipt(self, chat_id: int, message_id: int, user_id: int):
         """Send read receipt via Redis Pub/Sub."""

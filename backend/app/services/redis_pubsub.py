@@ -167,27 +167,8 @@ class RedisPubSubManager:
     
     async def publish_chat_message(self, chat_id: int, message_data: Dict[str, Any]):
         """Publish a new chat message to all instances."""
-        await self.publish(f"chat:{chat_id}", {
-            "type": "message",
-            "data": message_data
-        })
-    
-    async def publish_presence_update(self, agent_id: int, is_online: bool, last_seen: str):
-        """Publish agent presence update."""
-        await self.publish("presence", {
-            "type": "presence",
-            "agent_id": agent_id,
-            "is_online": is_online,
-            "last_seen": last_seen
-        })
-    
-    async def publish_typing_indicator(self, chat_id: int, user_id: int, is_typing: bool):
-        """Publish typing indicator."""
-        await self.publish(f"typing:{chat_id}", {
-            "type": "typing",
-            "user_id": user_id,
-            "is_typing": is_typing
-        })
+        # Assume message_data is already wrapped with type/data (message, presence, typing)
+        await self.publish(f"chat:{chat_id}", message_data)
     
     async def publish_read_receipt(self, chat_id: int, message_id: int, user_id: int):
         """Publish read receipt."""
@@ -201,13 +182,10 @@ class RedisPubSubManager:
         """Subscribe to all messages for a specific chat."""
         await self.subscribe(f"chat:{chat_id}", handler)
     
-    async def subscribe_to_presence(self, handler: Callable):
-        """Subscribe to all presence updates."""
-        await self.subscribe("presence", handler)
-    
     async def subscribe_to_typing(self, chat_id: int, handler: Callable):
         """Subscribe to typing indicators for a chat."""
         await self.subscribe(f"typing:{chat_id}", handler)
+
 
 
 # Global pub/sub manager instance

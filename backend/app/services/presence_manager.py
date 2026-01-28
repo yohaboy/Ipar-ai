@@ -16,7 +16,7 @@ from app.models.chat import Chat, ChatType
 from app.models.chat_participant import ChatParticipant
 from app.models.chat_message import ChatMessage
 from app.core.logging import get_logger
-from app.services.websocket_manager import manager
+from app.services.enhanced_websocket_manager import enhanced_manager as manager
 
 logger = get_logger(__name__)
 
@@ -56,15 +56,32 @@ class PresenceManager:
                     
                     if should_be_online != agent.is_online:
                         agent.is_online = should_be_online
-                        if should_be_online:
-                            agent.last_seen = now
-                            logger.info(f"Agent {agent.name} is now ONLINE (User active: {user_is_active})")
-                        else:
-                            logger.info(f"Agent {agent.name} is now OFFLINE")
+                        agent.last_seen = now
                         
+                        status = "ONLINE" if should_be_online else "OFFLINE"
+                        logger.info(f"Presence Event: Agent {agent.name} is now {status}")
+                        
+                        # Find all chats this agent is in to perform targeted broadcasts
+                        chat_query = select(ChatParticipant.chat_id).where(ChatParticipant.agent_id == agent.id)
+                        chat_ids = (await db.execute(chat_query)).scalars().all()
+                        
+                        presence_msg = {
+                            "type": "presence",
+                            "data": {
+                                "agent_id": agent.id,
+                                "is_online": agent.is_online,
+                                "last_seen": agent.last_seen.isoformat()
+                            }
+                        }
+
+                        # Broadcast to each chat channel specifically
+                        for cid in chat_ids:
+                             await manager.broadcast_to_chat(presence_msg, cid)
+
                         # 3. If agent just came online, trigger catch-up for all their users
                         if was_offline and should_be_online:
                             asyncio.create_task(self._process_catch_up(agent.id))
+
                         
                     # 4. Chance for random chatter if in a group and agents are online
                     if agent.is_online and random.random() < 0.05: # 5% chance per cycle

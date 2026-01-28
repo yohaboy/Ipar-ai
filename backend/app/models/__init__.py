@@ -6,6 +6,8 @@ from app.models.user_agent import UserAgent
 from app.models.chat import Chat, ChatType
 from app.models.chat_participant import ChatParticipant
 from app.models.chat_message import ChatMessage
+from app.models.message_receipt import MessageReceipt
+from app.models.offline_queue import OfflineMessageQueue
 
 __all__ = [
     "Base",
@@ -16,4 +18,7 @@ __all__ = [
     "ChatType",
     "ChatParticipant",
     "ChatMessage",
+    "MessageReceipt",
+    "OfflineMessageQueue",
 ]
+

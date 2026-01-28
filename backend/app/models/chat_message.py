@@ -33,6 +33,7 @@ class ChatMessage(Base):
     chat = relationship("Chat", back_populates="messages")
     sender_agent = relationship("Agent", back_populates="messages")
     replied_to = relationship("ChatMessage", remote_side=[id], backref="replies")
+    receipts = relationship("MessageReceipt", back_populates="message", cascade="all, delete-orphan")
 
     def __repr__(self):
         return f"<ChatMessage id={self.id} chat_id={self.chat_id} sender={self.sender_type}>"

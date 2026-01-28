@@ -60,6 +60,29 @@ class Settings(BaseSettings):
     # Age Validation
     MINIMUM_USER_AGE: int = 18
     MINIMUM_AI_AGE: int = 18
+    
+    # Horizontal Scaling
+    INSTANCE_ID: str = "api_1"  # Unique identifier for this instance
+    
+    # Monitoring
+    PROMETHEUS_ENABLED: bool = False
+    SENTRY_DSN: str = ""  # Sentry error tracking
+    
+    # Logging
+    LOG_LEVEL: str = "INFO"
+    LOG_FORMAT: str = "json"  # "json" or "console"
+    
+    # WebSocket
+    WS_HEARTBEAT_INTERVAL: int = 30  # seconds
+    WS_MAX_CONNECTIONS_PER_USER: int = 5
+    
+    # Message Delivery
+    OFFLINE_MESSAGE_RETENTION_DAYS: int = 30
+    MAX_OFFLINE_MESSAGES_PER_USER: int = 1000
+    
+    # AI Agent
+    AGENT_RESPONSE_TIMEOUT: int = 30  # seconds
+    AGENT_MAX_RETRIES: int = 3
 
 
 # Global settings instance

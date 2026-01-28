@@ -40,8 +40,9 @@ class AgentConversationManager:
     MAX_AGENT_RESPONSES_PER_MESSAGE = 3  # Max agents responding to one message
     AGENT_RESPONSE_DELAY_MIN = 1.5  # Minimum delay (seconds)
     AGENT_RESPONSE_DELAY_MAX = 4.0  # Maximum delay (seconds)
-    AGENT_TO_AGENT_CONTINUATION_PROBABILITY = 0.4  # 40% chance agents continue talking
-    MAX_AGENT_CHAIN_LENGTH = 5  # Max consecutive agent messages without user input
+    AGENT_TO_AGENT_CONTINUATION_PROBABILITY = 0.90  # 90% chance agents continue talking
+    MAX_AGENT_CHAIN_LENGTH = 20  # Max consecutive agent messages without user input
+
     
     def __init__(self):
         self.ai_service = AIAgent()

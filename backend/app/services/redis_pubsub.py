@@ -15,7 +15,7 @@ logger = get_logger(__name__)
 class RedisPubSubManager:
     """
     Manages Redis Pub/Sub for broadcasting messages across multiple FastAPI instances.
-    This enables horizontal scaling where each instance can send and receive messages.
+    Strictly event-driven subscription management.
     """
     
     def __init__(self):
@@ -40,16 +40,15 @@ class RedisPubSubManager:
                 
                 # Create pub/sub instance
                 self.pubsub = self.redis_client.pubsub()
-                
                 self.enabled = True
-                logger.info(f"Redis Pub/Sub connected on instance {self.instance_id}")
+                logger.info(f"Redis link established on instance {self.instance_id}")
                 
                 # Start listening for messages
                 self.listener_task = asyncio.create_task(self._message_listener())
             else:
-                logger.warning("Redis not configured, pub/sub disabled")
+                logger.warning("Redis link missing, broadcasting disabled.")
         except Exception as e:
-            logger.error(f"Redis Pub/Sub connection failed: {e}")
+            logger.error(f"Redis Pub/Sub link failure: {e}")
             self.enabled = False
     
     async def disconnect(self):
@@ -68,24 +67,17 @@ class RedisPubSubManager:
         if self.redis_client:
             await self.redis_client.close()
         
-        logger.info("Redis Pub/Sub disconnected")
+        logger.info("Redis link terminated.")
     
     async def subscribe(self, channel: str, handler: Callable[[Dict[str, Any]], None]):
-        """
-        Subscribe to a channel and register a handler for messages.
-        
-        Args:
-            channel: Channel name (e.g., "chat:123", "presence", "typing")
-            handler: Async function to call when message received
-        """
+        """Subscribe to a specific event channel."""
         if not self.enabled:
-            logger.warning(f"Cannot subscribe to {channel}: Redis not enabled")
             return
         
         try:
             await self.pubsub.subscribe(channel)
             self.subscriptions[channel] = handler
-            logger.info(f"Subscribed to channel: {channel}")
+            logger.debug(f"Subscribed to channel: {channel}")
         except Exception as e:
             logger.error(f"Error subscribing to {channel}: {e}")
     
@@ -98,94 +90,62 @@ class RedisPubSubManager:
             await self.pubsub.unsubscribe(channel)
             if channel in self.subscriptions:
                 del self.subscriptions[channel]
-            logger.info(f"Unsubscribed from channel: {channel}")
+            logger.debug(f"Unsubscribed from channel: {channel}")
         except Exception as e:
             logger.error(f"Error unsubscribing from {channel}: {e}")
     
     async def publish(self, channel: str, message: Dict[str, Any]):
-        """
-        Publish a message to a channel.
-        All instances subscribed to this channel will receive it.
-        
-        Args:
-            channel: Channel name
-            message: Message data (will be JSON serialized)
-        """
+        """Publish an event payload."""
         if not self.enabled:
-            logger.debug(f"Redis disabled, skipping publish to {channel}")
             return
         
         try:
-            # Add instance ID to track message origin
+            # Metadata for instance isolation
             message['_instance_id'] = self.instance_id
-            message['_timestamp'] = asyncio.get_event_loop().time()
-            
             payload = json.dumps(message, default=str)
             await self.redis_client.publish(channel, payload)
-            
-            logger.debug(f"Published to {channel}: {len(payload)} bytes")
         except Exception as e:
             logger.error(f"Error publishing to {channel}: {e}")
     
     async def _message_listener(self):
-        """
-        Background task that listens for pub/sub messages and dispatches to handlers.
-        """
-        logger.info("Redis Pub/Sub listener started")
+        """Infinite listener for cross-instance domain events."""
+        logger.info("Redis Event Listener Active.")
         
         try:
             async for message in self.pubsub.listen():
                 if message['type'] == 'message':
                     channel = message['channel']
-                    data = message['data']
-                    
                     try:
-                        parsed_data = json.loads(data)
+                        parsed_data = json.loads(message['data'])
                         
-                        # Skip messages from this instance (avoid echo)
+                        # Invariant: Never deliver a message back to its own origin instance
                         if parsed_data.get('_instance_id') == self.instance_id:
                             continue
                         
-                        # Call registered handler
+                        # Deliver to local subscribers
                         if channel in self.subscriptions:
                             handler = self.subscriptions[channel]
                             await handler(parsed_data)
-                        else:
-                            logger.warning(f"No handler for channel: {channel}")
                     
-                    except json.JSONDecodeError as e:
-                        logger.error(f"Invalid JSON in message from {channel}: {e}")
+                    except (json.JSONDecodeError, KeyError) as e:
+                        logger.error(f"Corrupt event payload on {channel}: {e}")
                     except Exception as e:
-                        logger.error(f"Error handling message from {channel}: {e}")
+                        logger.error(f"Event delivery error on {channel}: {e}")
         
         except asyncio.CancelledError:
-            logger.info("Redis Pub/Sub listener cancelled")
+            pass
         except Exception as e:
-            logger.error(f"Redis Pub/Sub listener error: {e}")
+            logger.error(f"Redis Listener failure: {e}")
     
-    # ============= Convenience Methods =============
-    
+    # Convenience methods for domain events
     async def publish_chat_message(self, chat_id: int, message_data: Dict[str, Any]):
-        """Publish a new chat message to all instances."""
-        # Assume message_data is already wrapped with type/data (message, presence, typing)
         await self.publish(f"chat:{chat_id}", message_data)
     
-    async def publish_read_receipt(self, chat_id: int, message_id: int, user_id: int):
-        """Publish read receipt."""
-        await self.publish(f"receipts:{chat_id}", {
-            "type": "read_receipt",
-            "message_id": message_id,
-            "user_id": user_id
-        })
-    
     async def subscribe_to_chat(self, chat_id: int, handler: Callable):
-        """Subscribe to all messages for a specific chat."""
         await self.subscribe(f"chat:{chat_id}", handler)
     
     async def subscribe_to_typing(self, chat_id: int, handler: Callable):
-        """Subscribe to typing indicators for a chat."""
         await self.subscribe(f"typing:{chat_id}", handler)
-
 
 
 # Global pub/sub manager instance

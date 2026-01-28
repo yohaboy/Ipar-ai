@@ -87,17 +87,28 @@ export const ChatContainer: React.FC = () => {
         }
     };
 
+    const isLocalTypingRef = useRef(false);
+
     const handleTyping = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
         setInputValue(e.target.value);
         if (!activeChatId) return;
 
-        // Notify backend we're typing
-        wsService.sendTyping(activeChatId, true);
+        // State transition: false -> true (Typing Started)
+        if (!isLocalTypingRef.current) {
+            isLocalTypingRef.current = true;
+            wsService.sendTyping(activeChatId, true);
+        }
 
+        // Debounce: Clear existing timeout and set a new one
         if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+
         typingTimeoutRef.current = setTimeout(() => {
-            wsService.sendTyping(activeChatId, false);
-        }, 2000);
+            // State transition: true -> false (Typing Stopped)
+            if (isLocalTypingRef.current) {
+                isLocalTypingRef.current = false;
+                wsService.sendTyping(activeChatId, false);
+            }
+        }, 3000); // 3-second debounce window
     };
 
     if (!activeChatId) {

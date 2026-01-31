@@ -6,7 +6,6 @@ from sqlalchemy import select
 from app.db.session import get_db
 from app.models.user import User
 from app.models.agent import Agent
-from app.models.user_agent import UserAgent
 from app.models.chat import Chat, ChatType
 from app.models.chat_participant import ChatParticipant
 
@@ -27,7 +26,7 @@ async def register(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Register a new user and link them with their chosen starter agent.
+    Register a new user and link them with their chosen personal companion.
     Initializes the first personal chat room.
     """
     # Check if user already exists
@@ -38,15 +37,14 @@ async def register(
             detail="Email already registered",
         )
     
-    # Verify agent exists and is a starter
-    agent_result = await db.execute(
-        select(Agent).where(Agent.id == user_data.selected_agent_id, Agent.is_starter == True)
-    )
-    agent = agent_result.scalar_one_or_none()
-    if not agent:
+    # Fetch all template agents
+    templates_result = await db.execute(select(Agent).where(Agent.is_group_agent == True))
+    templates = templates_result.scalars().all()
+    
+    if not templates:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Starter agent not found"
+            detail="No agent templates found to initialize user account"
         )
     
     # Create user
@@ -54,40 +52,76 @@ async def register(
         email=user_data.email,
         hashed_password=get_password_hash(user_data.password),
         age=user_data.age,
+        gender=user_data.gender,
+        onboarding_completed=False
     )
     db.add(user)
     await db.flush()
     
-    # Link agent to user
-    user_agent = UserAgent(
-        user_id=user.id,
-        agent_id=agent.id,
-        is_primary=True
-    )
-    db.add(user_agent)
-    
-    # Create the first personal chat
-    chat = Chat(
-        user_id=user.id,
-        chat_type=ChatType.PERSONAL,
-        title=f"Chat with {agent.name}"
-    )
-    db.add(chat)
+    # Create personal copies of all template agents for this user
+    personal_agents = []
+    selected_personal_agent = None
+
+    for template in templates:
+        pa = Agent(
+            name=template.name,
+            gender=template.gender,
+            age=template.age,
+            description=template.description,
+            is_personal_agent=True,
+            is_group_agent=False,
+            owner_user_id=user.id,
+            category=template.category,
+            affection_level=template.affection_level,
+            playfulness=template.playfulness,
+            emotional_sensitivity=template.emotional_sensitivity,
+            humor_level=template.humor_level,
+            attachment_level=template.attachment_level,
+            personality_archetype=template.personality_archetype,
+            humor_style=template.humor_style,
+            communication_pace=template.communication_pace,
+            base_system_prompt=template.base_system_prompt,
+            group_personality_type=template.group_personality_type,
+            is_online=True
+        )
+        db.add(pa)
+        personal_agents.append(pa)
+        if template.id == user_data.selected_agent_id:
+            selected_personal_agent = pa
+            
     await db.flush()
     
-    # Add agent as participant
-    participant = ChatParticipant(
-        chat_id=chat.id,
-        agent_id=agent.id
+    # Ensure we matched the selected agent
+    if not selected_personal_agent:
+        selected_personal_agent = personal_agents[0] # Fallback
+    
+    # 1. Automatic Personal Chat
+    p_chat = Chat(
+        user_id=user.id,
+        chat_type=ChatType.PERSONAL,
+        title=f"Chat with {selected_personal_agent.name}"
     )
-    db.add(participant)
+    db.add(p_chat)
+    await db.flush()
+    db.add(ChatParticipant(chat_id=p_chat.id, agent_id=selected_personal_agent.id))
+    
+    # 2. Automatic Group Chat (Support Circle)
+    g_chat = Chat(
+        user_id=user.id,
+        chat_type=ChatType.GROUP,
+        title="AI Support Circle"
+    )
+    db.add(g_chat)
+    await db.flush()
+    for pa in personal_agents:
+        db.add(ChatParticipant(chat_id=g_chat.id, agent_id=pa.id))
     
     await db.commit()
     
-    logger.info(f"New user registered: {user.email}, paired with agent: {agent.name}")
+    logger.info(f"New user {user.email} registered. Auto-created personal chat and group chat with {len(personal_agents)} agents.")
     
     # Create access token
-    access_token = create_access_token(data={"sub": user.id})
+    access_token = create_access_token(data={"sub": str(user.id)})
     return Token(access_token=access_token)
 
 

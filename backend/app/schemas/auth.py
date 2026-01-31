@@ -8,8 +8,9 @@ class UserRegister(BaseModel):
     email: EmailStr
     password: str = Field(..., min_length=8)
     age: int = Field(..., ge=settings.MINIMUM_USER_AGE)
+    gender: str = Field(..., description="User's gender (male, female, other)")
     
-    # User selects a starter agent during registration
+    # User selects a starter agent template during registration
     selected_agent_id: int
     
     @field_validator("age")
@@ -38,5 +39,7 @@ class UserResponse(BaseModel):
     id: int
     email: str
     age: int
+    gender: str
+    onboarding_completed: bool = False
     
     model_config = {"from_attributes": True}

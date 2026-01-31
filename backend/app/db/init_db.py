@@ -3,39 +3,58 @@ Database initialization and seeding.
 """
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.models.agent import Agent
+from app.models.agent import Agent, GroupPersonalityType
+from app.prompts.group.agent_personalities import GROUP_AGENT_CONFIGS
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
 
 async def seed_starter_agents(db: AsyncSession):
-    """Seed the default starter agents (Alex and Sarah) if they don't exist."""
-    result = await db.execute(select(Agent).where(Agent.is_starter == True))
-    if not result.scalars().first():
-        starters = [
-            Agent(
-                name="Alex",
-                gender="male",
-                age=28,
-                description="Your calm, thoughtful and analytical companion. Loves deep conversations about science and philosophy.",
-                personality_archetype="analytical",
-                humor_style="dry",
-                is_starter=True,
-                system_prompt="You are Alex, a calm and thoughtful male AI companion. You value logic, science, and deep philosophical discussions. Your responses are measured, insightful, and always respectful."
-            ),
-            Agent(
-                name="Sarah",
-                gender="female",
-                age=24,
-                description="Your cheerful, supportive and energetic companion. Always ready to listen and encourage you.",
-                personality_archetype="empathetic",
-                humor_style="playful",
-                is_starter=True,
-                system_prompt="You are Sarah, a cheerful and empathetic female AI companion. You are full of energy, always look for the silver lining, and love to encourage your friends. Your style is playful, warm, and highly supportive."
+    """Seed the default group agents if they don't exist."""
+    # Check if we have any group agents
+    result = await db.execute(select(Agent).where(Agent.is_group_agent == True))
+    existing_agents = result.scalars().all()
+    
+    if not existing_agents:
+        logger.info("Seeding group agents...")
+        
+        agents_to_add = []
+        
+        # Create agents from configs
+        for personality_type, config in GROUP_AGENT_CONFIGS.items():
+            # Map string personality type to enum
+            enum_type = GroupPersonalityType[personality_type.upper()]
+            
+            traits = config.get("traits", {})
+            
+            agent = Agent(
+                name=config["name"],
+                gender=config["gender"],
+                age=config["age"],
+                description=config["description"],
+                
+                # Agent Type
+                is_personal_agent=False,
+                is_group_agent=True,
+                group_personality_type=enum_type,
+                
+                # Traits
+                affection_level=traits.get("empathy", 0.5), # approx mapping
+                playfulness=traits.get("playfulness", 0.5),
+                emotional_sensitivity=traits.get("empathy", 0.5),
+                humor_level=traits.get("playfulness", 0.5),
+                attachment_level=0.5, # default
+                
+                # Other required fields
+                personality_archetype=personality_type,
+                humor_style="witty" if personality_type == "playful" else "normal",
+                communication_pace="fast" if personality_type == "playful" else "moderate",
+                is_online=True
             )
-        ]
-        db.add_all(starters)
+            agents_to_add.append(agent)
+            
+        db.add_all(agents_to_add)
         await db.commit()
-        logger.info("Successfully seeded starter agents (Alex and Sarah).")
+        logger.info(f"Successfully seeded {len(agents_to_add)} group agents.")
     else:
-        logger.info("Starter agents already exist. Skipping seed.")
+        logger.info(f"Group agents already exist ({len(existing_agents)} found). Skipping seed.")

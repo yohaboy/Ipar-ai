@@ -6,8 +6,16 @@ from app.models.user import User
 from app.core.security import get_current_user
 from app.core.logging import get_logger
 
-logger = get_logger(__name__)
-router = APIRouter(tags=["user"])
+from app.schemas.auth import UserResponse
 
-# Individual status for users is handled natively by the session 
-# or discarded in favor of Agent-centric presence as per requirements.
+logger = get_logger(__name__)
+router = APIRouter(prefix="/user", tags=["user"])
+
+@router.get("/profile", response_model=UserResponse)
+async def get_profile(
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Get the current user's profile information.
+    """
+    return current_user

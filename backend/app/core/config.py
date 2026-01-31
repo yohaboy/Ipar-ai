@@ -29,7 +29,15 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 10080  # 7 days
     
-    # AI Provider
+    # AI Provider (Provider-Agnostic)
+    AI_PROVIDER: str = "grok"  # "openai", "grok", "anthropic"
+    
+    # OpenAI Configuration
+    OPENAI_API_KEY: str = ""
+    OPENAI_MODEL: str = "gpt-4-turbo-preview"
+    OPENAI_BASE_URL: str = "https://api.openai.com/v1"
+    
+    # Grok Configuration
     GROK_API_KEY: str = ""
     GROK_MODEL: str = "grok-2-1212"
     GROK_BASE_URL: str = "https://api.x.ai/v1"
@@ -37,6 +45,15 @@ class Settings(BaseSettings):
         "grok-2-vision-1212",
         "grok-beta"
     ]
+    
+    # Anthropic Configuration
+    ANTHROPIC_API_KEY: str = ""
+    ANTHROPIC_MODEL: str = "claude-3-opus-20240229"
+    
+    # AI Generation Parameters
+    AI_TEMPERATURE: float = 0.8
+    AI_MAX_TOKENS: int = 150
+    AI_TOP_P: float = 1.0
     
     # API Configuration
     API_V1_PREFIX: str = "/api/v1"
@@ -83,6 +100,20 @@ class Settings(BaseSettings):
     # AI Agent
     AGENT_RESPONSE_TIMEOUT: int = 30  # seconds
     AGENT_MAX_RETRIES: int = 3
+    
+    # Memory System
+    SHORT_TERM_MEMORY_LIMIT: int = 20  # Number of recent messages
+    LONG_TERM_MEMORY_CONFIDENCE_THRESHOLD: float = 0.7
+    EPISODIC_MEMORY_IMPORTANCE_THRESHOLD: float = 0.6
+    MEMORY_UPDATE_BATCH_SIZE: int = 10
+    PERSONALITY_EVOLUTION_RATE: float = 0.05  # How fast traits change
+    
+    # Group Chat
+    GROUP_AGENT_COUNT: int = 4
+    GROUP_MAX_RESPONSES_PER_USER_MESSAGE: int = 2
+    GROUP_AGENT_RESPONSE_PROBABILITY: float = 0.3  # When user not speaking
+    GROUP_TURN_DELAY_MIN: float = 1.0  # seconds
+    GROUP_TURN_DELAY_MAX: float = 3.0  # seconds
 
 
 # Global settings instance

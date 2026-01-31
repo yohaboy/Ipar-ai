@@ -16,6 +16,7 @@ from app.services.redis_service import redis_service
 from app.services.redis_pubsub import pubsub_manager
 from app.services.enhanced_websocket_manager import enhanced_manager
 
+
 # Setup logging
 setup_logging(settings.LOG_LEVEL if hasattr(settings, 'LOG_LEVEL') else "INFO")
 logger = get_logger(__name__)
@@ -177,4 +178,3 @@ if __name__ == "__main__":
         reload=settings.DEBUG,
         log_level="info"
     )
-

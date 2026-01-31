@@ -1,10 +1,16 @@
 """Chat model - represents conversations."""
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Enum as SQLEnum
-from sqlalchemy.orm import relationship
 from datetime import datetime
+from typing import TYPE_CHECKING
+from sqlalchemy import Integer, String, Boolean, DateTime, ForeignKey, Enum as SQLEnum, ARRAY
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 import enum
 
 from app.db.base_class import Base
+
+if TYPE_CHECKING:
+    from app.models.user import User
+    from app.models.chat_participant import ChatParticipant
+    from app.models.chat_message import ChatMessage
 
 
 class ChatType(str, enum.Enum):
@@ -20,22 +26,66 @@ class Chat(Base):
     """
     __tablename__ = "chats"
 
-    id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    # Primary fields
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True
+    )
     
-    chat_type = Column(SQLEnum(ChatType), nullable=False, default=ChatType.PERSONAL)
-    title = Column(String(200), nullable=True)  # Optional, mainly for groups
+    # Chat type
+    chat_type: Mapped[ChatType] = mapped_column(
+        SQLEnum(ChatType),
+        nullable=False,
+        default=ChatType.PERSONAL
+    )
     
-    is_active = Column(Boolean, default=True)
-    last_message_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    # Metadata
+    title: Mapped[str | None] = mapped_column(String(200), nullable=True)  # Optional, mainly for groups
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    # Timestamps
+    last_message_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        default=datetime.utcnow,
+        nullable=False,
+        index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        default=datetime.utcnow,
+        onupdate=datetime.utcnow,
+        nullable=False
+    )
     
     # Relationships
-    user = relationship("User", back_populates="chats")
-    participants = relationship("ChatParticipant", back_populates="chat", cascade="all, delete-orphan")
-    messages = relationship("ChatMessage", back_populates="chat", cascade="all, delete-orphan")
+    user: Mapped["User"] = relationship("User", back_populates="chats")
+    participants: Mapped[list["ChatParticipant"]] = relationship(
+        "ChatParticipant",
+        back_populates="chat",
+        cascade="all, delete-orphan"
+    )
+    messages: Mapped[list["ChatMessage"]] = relationship(
+        "ChatMessage",
+        back_populates="chat",
+        cascade="all, delete-orphan",
+        order_by="ChatMessage.created_at"
+    )
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"<Chat {self.id} type={self.chat_type.value} user_id={self.user_id}>"
+    
+    def to_dict(self) -> dict:
+        """Convert to dictionary for API responses."""
+        return {
+            "id": self.id,
+            "user_id": self.user_id,
+            "chat_type": self.chat_type.value,
+            "title": self.title,
+            "is_active": self.is_active,
+            "last_message_at": self.last_message_at.isoformat() if self.last_message_at else None,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }

@@ -1,6 +1,6 @@
 """Simplified Pydantic schemas for the chat system."""
 from datetime import datetime
-from typing import Optional, List
+from typing import Optional, List, Dict
 from pydantic import BaseModel, Field, ConfigDict
 
 
@@ -9,18 +9,20 @@ from pydantic import BaseModel, Field, ConfigDict
 class AgentBase(BaseModel):
     """Base agent schema."""
     name: str = Field(..., min_length=1, max_length=100)
-    gender: str = "female"
-    age: int = 25
+    gender: str
+    age: int
     description: Optional[str] = None
     personality_archetype: str = "balanced"
-    is_starter: bool = False
+    is_personal_agent: bool = True
+    is_group_agent: bool = False
     is_online: bool = True
-    last_seen: datetime
+    last_seen: Optional[datetime] = None
 
 
 class AgentResponse(AgentBase):
     """Schema for agent response."""
     id: int
+    traits: Optional[Dict[str, float]] = None
     
     model_config = ConfigDict(from_attributes=True)
 
@@ -34,7 +36,6 @@ class ChatResponse(BaseModel):
     title: Optional[str]
     is_active: bool
     last_message_at: datetime
-    participant_count: int = 0
     
     model_config = ConfigDict(from_attributes=True)
 
@@ -47,7 +48,7 @@ class ChatParticipantResponse(BaseModel):
     agent_name: str
     agent_gender: str
     is_online: bool
-    last_seen: datetime
+    last_seen: Optional[datetime] = None
     
     model_config = ConfigDict(from_attributes=True)
 
@@ -70,21 +71,19 @@ class GroupChatCreate(BaseModel):
 class ChatMessageCreate(BaseModel):
     """Request to send a message."""
     content: str = Field(..., min_length=1)
-    reply_to_id: Optional[int] = None
 
 
 class ChatMessageResponse(BaseModel):
     """Response for a message."""
     id: int
     chat_id: int
-    sender_type: str  # "user" or "agent"
-    sender_name: str
+    sender_user_id: Optional[int] = None
     sender_agent_id: Optional[int] = None
     content: str
-    timestamp: datetime
+    created_at: datetime
     is_read: bool
-    reply_to_id: Optional[int] = None
-    replied_to_content: Optional[str] = None
+    message_group_id: Optional[str] = None
+    sequence_number: Optional[int] = None
     
     model_config = ConfigDict(from_attributes=True)
 
@@ -96,13 +95,3 @@ class ChatMessageListResponse(BaseModel):
     has_more: bool
     
     model_config = ConfigDict(from_attributes=True)
-
-
-# ============= Registration Schemas =============
-
-class UserRegisterWithAgent(BaseModel):
-    """Registration request with starter agent selection."""
-    email: str
-    password: str
-    age: int = Field(..., ge=18)
-    selected_agent_id: int

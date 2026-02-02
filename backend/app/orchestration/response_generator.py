@@ -171,9 +171,7 @@ async def generate_agent_response(
     Returns:
         Generated response
     """
-    generator = ResponseGenerator()
-    
     if use_fallback:
-        return await generator.generate_with_fallback(context, agent)
+        return await response_generator.generate_with_fallback(context, agent)
     else:
-        return await generator.generate_response(context, agent)
+        return await response_generator.generate_response(context, agent)

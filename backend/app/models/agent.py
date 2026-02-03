@@ -84,6 +84,7 @@ class Agent(Base):
     # Presence tracking
     is_online: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     last_seen: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    entered_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
     
     # Timestamps
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)

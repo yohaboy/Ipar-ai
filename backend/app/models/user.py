@@ -32,6 +32,9 @@ class User(Base):
     onboarding_completed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     onboarding_answers: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     
+    # Presence & Geography
+    timezone: Mapped[str] = mapped_column(String(50), default="UTC", nullable=False)
+    
     # Timestamps
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
     last_seen: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)

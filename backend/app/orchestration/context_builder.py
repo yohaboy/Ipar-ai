@@ -36,16 +36,6 @@ class ContextBuilder:
     ) -> List[Dict[str, str]]:
         """
         Build context for personal (1:1) conversation.
-        
-        Args:
-            agent: Agent model
-            user: User model
-            recent_messages: Recent conversation messages (Short-term context)
-            long_term_context: Formatted long-term memory string
-            medium_term_context: Dict containing current topic, tone, etc.
-            
-        Returns:
-            List of message dicts for LLM API
         """
         # Build system prompt with exact ordering
         system_prompt = self._build_personal_system_prompt(
@@ -60,11 +50,20 @@ class ContextBuilder:
         ]
         
         # Add conversation history
+        user_name = user.email.split('@')[0] if user.email else "User"
         for msg in recent_messages:
-            role = "user" if msg.sender_user_id else "assistant"
+            if msg.sender_user_id:
+                sender_name = user_name
+                role = "user"
+            else:
+                sender_name = agent.name
+                role = "assistant"
+            
+            # Short-term context format: [Name]: content
+            content = f"[{sender_name}]: {msg.content}"
             messages.append({
                 "role": role,
-                "content": msg.content
+                "content": content
             })
         
         logger.debug(f"Built personal context: {len(messages)} messages")
@@ -83,18 +82,6 @@ class ContextBuilder:
     ) -> List[Dict[str, str]]:
         """
         Build context for group conversation.
-        
-        Args:
-            agent: Agent model (the one responding)
-            user: User model
-            recent_messages: Recent group messages (Short-term context)
-            long_term_context: Formatted long-term memory string
-            agent_medium_term_context: Dict containing agent's specific view
-            shared_group_context: Dict containing common group state
-            other_agents: Other agents in the group
-            
-        Returns:
-            List of message dicts for LLM API
         """
         # Build system prompt for group
         system_prompt = self._build_group_system_prompt(
@@ -110,19 +97,24 @@ class ContextBuilder:
             {"role": "system", "content": system_prompt}
         ]
         
-        # Add conversation history with sender names
+        # Mapping of agent IDs to names
+        agent_map = {a.id: a.name for a in (other_agents or [])}
+        agent_map[agent.id] = agent.name
+        
+        user_name = user.email.split('@')[0] if user.email else "User"
+        
+        # Add conversation history with strict sender format
         for msg in recent_messages:
             if msg.sender_user_id:
-                # User message
-                sender_name = user.email.split('@')[0]  # Simple username
+                sender_name = user_name
                 role = "user"
             else:
-                # Agent message
-                # Find agent name (could be this agent or another)
-                sender_name = "Agent"  # Default
+                sender_name = agent_map.get(msg.sender_agent_id, "Agent")
                 role = "assistant" if msg.sender_agent_id == agent.id else "user"
             
-            content = f"{sender_name}: {msg.content}"
+            # Short-term context format: [Name]: content
+            content = f"[{sender_name}]: {msg.content}"
+            
             messages.append({
                 "role": role,
                 "content": content
@@ -140,16 +132,37 @@ class ContextBuilder:
     ) -> str:
         """
         Build system prompt for personal agent with strict ordering:
-        1. Governing rules
-        2. Agent personality
-        3. Long-term context (User memory)
-        4. Medium-term context (Conversation state)
+        1. Speaker Lock block
+        2. Identity rules
+        3. Agent personality
+        4. Agent long-term memory (filtered)
+        5. Agent medium-term context
         """
         
-        # 1. Governing rules
-        prompt_parts = [get_governing_prompt()]
+        # 1. Speaker Lock block
+        speaker_lock = (
+            f"SPEAKER LOCK:\n"
+            f"You are: {agent.name}\n"
+            f"Role: {agent.description or 'Personal Companion'}\n\n"
+            f"You are ONLY this agent.\n"
+            f"You must speak only as yourself, in first person.\n"
+            f"You are not allowed to speak as, write for, or impersonate any other agent."
+        )
+        prompt_parts = [speaker_lock]
         
-        # 2. Agent personality
+        # 2. Identity rules
+        identity_rules = (
+            "IDENTITY RULES:\n"
+            "- Never speak as another agent.\n"
+            "- Never write dialogue for another agent.\n"
+            "- Never refer to yourself in third person.\n"
+            "- Other agents may be mentioned by name only, in third person.\n"
+            "- If reacting to another agent’s joke or message, respond as yourself only."
+        )
+        prompt_parts.append(identity_rules)
+        
+        # 3. Agent personality
+        personality_parts = []
         category_prompt = ""
         if agent.category == AgentCategory.ROMANTIC:
             category_prompt = get_romantic_prompt()
@@ -159,28 +172,26 @@ class ContextBuilder:
             category_prompt = get_supporter_prompt()
             
         if category_prompt:
-            prompt_parts.append(category_prompt)
+            personality_parts.append(category_prompt)
 
-        # Agent personality details
         if agent.base_system_prompt:
-            prompt_parts.append(f"YOUR PERSONALITY:\n{agent.base_system_prompt}")
+            personality_parts.append(agent.base_system_prompt)
         else:
-            personality_desc = self._generate_personality_description(agent)
-            prompt_parts.append(f"YOUR PERSONALITY:\n{personality_desc}")
+            personality_parts.append(self._generate_personality_description(agent))
         
-        # 3. Long-term context (User Memory)
+        prompt_parts.append("\n".join(personality_parts))
+        
+        # 4. Long-term context (User Memory)
         if long_term_context:
             prompt_parts.append(f"LONG-TERM USER MEMORY:\n{long_term_context}")
-        else:
-            prompt_parts.append("LONG-TERM USER MEMORY: No stable facts known yet.")
             
-        # 4. Medium-term context (Conversation State)
-        medium_term_str = self._format_medium_term_context(medium_term_context)
-        prompt_parts.append(f"CONVERSATION STATE (MEDIUM-TERM):\n{medium_term_str}")
+        # 5. Medium-term context (Conversation State)
+        if medium_term_context:
+            medium_term_str = self._format_medium_term_context(medium_term_context)
+            prompt_parts.append(f"CONVERSATION STATE (MEDIUM-TERM):\n{medium_term_str}")
         
-        # 5. Current state
-        online_status = "online" if agent.is_online else "offline"
-        prompt_parts.append(f"CURRENT STATUS: You are {online_status}")
+        # Behavioral constraints (from governing) - stripped down
+        prompt_parts.append("BEHAVIOR:\n- Keep messages SHORT (1-3 sentences).\n- Use casual language, contractions, and natural reactions like 'lol'.\n- Do NOT sound like an AI assistant.")
         
         return "\n\n".join(prompt_parts)
     
@@ -194,40 +205,66 @@ class ContextBuilder:
     ) -> str:
         """
         Build system prompt for group agent with strict ordering:
-        1. Governing rules
-        2. Agent personality
-        3. Agent long-term context (User memory from this agent's lens)
-        4. Agent medium-term context (Per-agent group perspective)
-        5. Shared group context (Canonical state)
+        1. Speaker Lock block
+        2. Identity rules
+        3. Agent personality
+        4. Agent long-term context (User memory)
+        5. Agent medium-term context (Per-agent group perspective)
+        6. Shared group context (Canonical state)
         """
         
-        # 1. Governing rules
-        prompt_parts = [get_governing_prompt()]
+        # 1. Speaker Lock block
+        speaker_lock = (
+            f"SPEAKER LOCK:\n"
+            f"You are: {agent.name}\n"
+            f"Role: {agent.description or 'Group Member'}\n\n"
+            f"You are ONLY this agent.\n"
+            f"You must speak only as yourself, in first person.\n"
+            f"You are not allowed to speak as, write for, or impersonate any other agent."
+        )
+        prompt_parts = [speaker_lock]
         
-        # 2. Agent personality
-        prompt_parts.append(get_group_rules_prompt())
+        # 2. Identity rules
+        identity_rules = (
+            "IDENTITY RULES:\n"
+            "- Never speak as another agent.\n"
+            "- Never write dialogue for another agent.\n"
+            "- Never refer to yourself in third person.\n"
+            "- Other agents may be mentioned by name only, in third person.\n"
+            "- If reacting to another agent’s joke or message, respond as yourself only."
+        )
+        prompt_parts.append(identity_rules)
+        
+        # 3. Agent personality
+        personality_parts = [get_group_rules_prompt()]
         
         if agent.group_personality_type:
             personality_prompt = get_agent_personality_prompt(
                 agent.group_personality_type.value
             )
-            prompt_parts.append(personality_prompt)
+            personality_parts.append(personality_prompt)
         
-        # Other agents info
         if other_agents:
             other_agents_info = self._format_other_agents(other_agents)
-            prompt_parts.append(f"OTHER PEOPLE IN THIS GROUP:\n{other_agents_info}")
+            personality_parts.append(f"OTHER PEOPLE IN THIS GROUP:\n{other_agents_info}")
+            
+        prompt_parts.append("\n".join(personality_parts))
         
-        # 3. Agent long-term context (User memory)
+        # 4. Agent long-term context (User memory)
         if long_term_context:
             prompt_parts.append(f"LONG-TERM USER MEMORY (YOUR PERSPECTIVE):\n{long_term_context}")
             
-        # 4. Agent medium-term context (Your perspective on this chat)
+        # 5. Agent medium-term context (Your perspective on this chat)
+        mt_parts = []
         if agent_medium_term_context:
             mt_str = self._format_agent_perspective(agent_medium_term_context)
-            prompt_parts.append(f"YOUR CURRENT PERSPECTIVE ON THIS GROUP:\n{mt_str}")
+            mt_parts.append(mt_str)
+        
+        # MEDIUM-TERM CONTEXT GUARDRAIL (ONE LINE)
+        mt_parts.append("Perceptions of other agents are observational only and do not permit speaking as them.")
+        prompt_parts.append("YOUR CURRENT PERSPECTIVE ON THIS GROUP:\n" + "\n".join(mt_parts))
             
-        # 5. Shared group context (Canonical state)
+        # 6. Shared group context (Canonical state)
         if shared_group_context:
             shared_str = self._format_shared_context(shared_group_context)
             prompt_parts.append(f"SHARED GROUP CONTEXT (COMMON KNOWLEDGE):\n{shared_str}")

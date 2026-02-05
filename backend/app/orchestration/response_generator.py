@@ -1,4 +1,5 @@
 """Response generator - generates AI responses using LLM providers."""
+import re
 from typing import List, Dict
 from app.providers import get_llm_provider
 from app.providers.base import BaseLLMProvider
@@ -29,27 +30,15 @@ class ResponseGenerator:
         context: List[Dict[str, str]],
         agent: Agent,
         temperature: float | None = None,
-        max_tokens: int | None = None
+        max_tokens: int | None = None,
+        is_retry_with_lock: bool = False
     ) -> str:
         """
-        Generate AI response.
-        
-        Args:
-            context: List of message dicts (system, user, assistant)
-            agent: Agent model
-            temperature: Sampling temperature (uses config default if None)
-            max_tokens: Max tokens (uses config default if None)
-            
-        Returns:
-            Generated response text
-            
-        Raises:
-            Exception: If generation fails after retries
+        Generate AI response with Speaker Lock validation.
         """
         temperature = temperature or settings.AI_TEMPERATURE
         max_tokens = max_tokens or settings.AI_MAX_TOKENS
         
-        # Attempt generation with retries
         last_error = None
         for attempt in range(settings.AGENT_MAX_RETRIES):
             try:
@@ -65,26 +54,76 @@ class ResponseGenerator:
                     top_p=settings.AI_TOP_P
                 )
                 
-                # Validate response
                 if not response or not response.strip():
                     logger.warning(f"Empty response from LLM on attempt {attempt + 1}")
                     continue
+
+                response_text = response.strip()
                 
-                logger.info(
-                    f"Generated response for {agent.name}: "
-                    f"{len(response)} chars"
-                )
+                # OUTPUT VALIDATION RULE (SILENT)
+                # Check for identity bleed: Using "I" or speaking as another agent
+                bleed_detected = False
                 
-                return response.strip()
+                # 1. Check for other agents' names in dialogue format
+                # If the response starts with "[OtherName]:"
+                if response_text.startswith("[") and "]:" in response_text:
+                    header = response_text.split("]:")[0] + "]"
+                    if header.lower() != f"[{agent.name.lower()}]":
+                        bleed_detected = True
+                        logger.warning(f"Identity bleed detected (header): {header} vs {agent.name}")
+
+                # 2. Check for first-person dialogue from a different agent in the body
+                # (e.g. including "[Sarah]: hello" inside the response if I am Alex)
+                if not bleed_detected:
+                    # Look for [Name]: patterns where Name != current agent name
+                    # Allow [User]: or common names
+                    dialogue_match = re.search(r"\[([a-zA-Z0-9_\s]+)\]:", response_text)
+                    if dialogue_match:
+                        found_name = dialogue_match.group(1)
+                        if found_name.lower() != agent.name.lower():
+                            bleed_detected = True
+                            logger.warning(f"Identity bleed detected (inline): {found_name} in {agent.name}'s response")
+
+                if bleed_detected and not is_retry_with_lock:
+                    logger.info(f"Reinforcing Speaker Lock for {agent.name} and regenerating.")
+                    
+                    # Reinforce the context
+                    reinforced_context = context.copy()
+                    reinforced_context.insert(0, {
+                        "role": "system", 
+                        "content": (
+                            f"SPEAKER LOCK REINFORCEMENT:\n"
+                            f"You are {agent.name}. DO NOT speak as anyone else.\n"
+                            f"NEVER include dialogue headers like [Name]: for others.\n"
+                            f"Respond ONLY as yourself."
+                        )
+                    })
+                    
+                    # Single-pass regeneration
+                    return await self.generate_response(
+                        reinforced_context, 
+                        agent, 
+                        temperature, 
+                        max_tokens, 
+                        is_retry_with_lock=True
+                    )
+
+                # If bleed detected on the retry, respond minimally and safely
+                if bleed_detected and is_retry_with_lock:
+                    logger.warning(f"Bleed still detected after retry for {agent.name}. Returning minimal response.")
+                    # Strip any headers if present
+                    if "]:" in response_text:
+                        parts = response_text.split("]:", 1)
+                        if len(parts) > 1:
+                            return parts[1].strip()
+                    return "..." # Minimal fallback
+
+                logger.info(f"Generated response for {agent.name}: {len(response_text)} chars")
+                return response_text
                 
             except Exception as e:
                 last_error = e
-                logger.warning(
-                    f"Generation attempt {attempt + 1} failed: {e}",
-                    exc_info=True if attempt == settings.AGENT_MAX_RETRIES - 1 else False
-                )
-                
-                # If not last attempt, continue to retry
+                logger.warning(f"Generation attempt {attempt + 1} failed: {e}")
                 if attempt < settings.AGENT_MAX_RETRIES - 1:
                     continue
         

@@ -31,7 +31,8 @@ class ContextBuilder:
         agent: Agent,
         user: User,
         recent_messages: List[ChatMessage],
-        memory_context: str | None = None
+        long_term_context: str | None = None,
+        medium_term_context: Dict | None = None
     ) -> List[Dict[str, str]]:
         """
         Build context for personal (1:1) conversation.
@@ -39,14 +40,19 @@ class ContextBuilder:
         Args:
             agent: Agent model
             user: User model
-            recent_messages: Recent conversation messages
-            memory_context: Formatted memory string
+            recent_messages: Recent conversation messages (Short-term context)
+            long_term_context: Formatted long-term memory string
+            medium_term_context: Dict containing current topic, tone, etc.
             
         Returns:
             List of message dicts for LLM API
         """
-        # Build system prompt
-        system_prompt = self._build_personal_system_prompt(agent, memory_context)
+        # Build system prompt with exact ordering
+        system_prompt = self._build_personal_system_prompt(
+            agent, 
+            long_term_context,
+            medium_term_context
+        )
         
         # Start with system message
         messages = [
@@ -70,7 +76,8 @@ class ContextBuilder:
         agent: Agent,
         user: User,
         recent_messages: List[ChatMessage],
-        memory_context: str | None = None,
+        long_term_context: str | None = None,
+        medium_term_context: Dict | None = None,
         other_agents: List[Agent] | None = None
     ) -> List[Dict[str, str]]:
         """
@@ -79,8 +86,9 @@ class ContextBuilder:
         Args:
             agent: Agent model (the one responding)
             user: User model
-            recent_messages: Recent group messages
-            memory_context: Formatted memory string
+            recent_messages: Recent group messages (Short-term context)
+            long_term_context: Formatted long-term memory string
+            medium_term_context: Dict containing current topic, tone, etc.
             other_agents: Other agents in the group
             
         Returns:
@@ -89,7 +97,8 @@ class ContextBuilder:
         # Build system prompt for group
         system_prompt = self._build_group_system_prompt(
             agent,
-            memory_context,
+            long_term_context,
+            medium_term_context,
             other_agents or []
         )
         
@@ -123,46 +132,63 @@ class ContextBuilder:
     def _build_personal_system_prompt(
         self,
         agent: Agent,
-        memory_context: str | None
+        long_term_context: str | None,
+        medium_term_context: Dict | None
     ) -> str:
-        """Build system prompt for personal agent."""
+        """
+        Build system prompt for personal agent with strict ordering:
+        1. Governing rules
+        2. Agent personality
+        3. Long-term context (User memory)
+        4. Medium-term context (Conversation state)
+        """
         
         # 1. Governing rules
         prompt_parts = [get_governing_prompt()]
         
-        # 2. Category-specific rules
+        # 2. Agent personality
+        category_prompt = ""
         if agent.category == AgentCategory.ROMANTIC:
-            prompt_parts.append(get_romantic_prompt())
+            category_prompt = get_romantic_prompt()
         elif agent.category == AgentCategory.FRIEND:
-            prompt_parts.append(get_friend_prompt())
+            category_prompt = get_friend_prompt()
         elif agent.category == AgentCategory.SUPPORTER:
-            prompt_parts.append(get_supporter_prompt())
-        
-        # 3. Agent personality
+            category_prompt = get_supporter_prompt()
+            
+        if category_prompt:
+            prompt_parts.append(category_prompt)
+
+        # Agent personality details
         if agent.base_system_prompt:
-            prompt_parts.append(f"\nYOUR PERSONALITY:\n{agent.base_system_prompt}")
+            prompt_parts.append(f"YOUR PERSONALITY:\n{agent.base_system_prompt}")
         else:
-            # Generate basic personality description
             personality_desc = self._generate_personality_description(agent)
-            prompt_parts.append(f"\nYOUR PERSONALITY:\n{personality_desc}")
+            prompt_parts.append(f"YOUR PERSONALITY:\n{personality_desc}")
         
-        # 4. Memory context
-        if memory_context:
-            prompt_parts.append(f"\nWHAT YOU REMEMBER:\n{memory_context}")
+        # 3. Long-term context (User Memory)
+        if long_term_context:
+            prompt_parts.append(f"LONG-TERM USER MEMORY:\n{long_term_context}")
+        else:
+            prompt_parts.append("LONG-TERM USER MEMORY: No stable facts known yet.")
+            
+        # 4. Medium-term context (Conversation State)
+        medium_term_str = self._format_medium_term_context(medium_term_context)
+        prompt_parts.append(f"CONVERSATION STATE (MEDIUM-TERM):\n{medium_term_str}")
         
         # 5. Current state
         online_status = "online" if agent.is_online else "offline"
-        prompt_parts.append(f"\nCURRENT STATUS: You are {online_status}")
+        prompt_parts.append(f"CURRENT STATUS: You are {online_status}")
         
         return "\n\n".join(prompt_parts)
     
     def _build_group_system_prompt(
         self,
         agent: Agent,
-        memory_context: str | None,
+        long_term_context: str | None,
+        medium_term_context: Dict | None,
         other_agents: List[Agent]
     ) -> str:
-        """Build system prompt for group agent."""
+        """Build system prompt for group agent with strict ordering."""
         
         # 1. Governing rules
         prompt_parts = [get_governing_prompt()]
@@ -180,13 +206,35 @@ class ContextBuilder:
         # 4. Other agents info
         if other_agents:
             other_agents_info = self._format_other_agents(other_agents)
-            prompt_parts.append(f"\nOTHER PEOPLE IN THIS GROUP:\n{other_agents_info}")
+            prompt_parts.append(f"OTHER PEOPLE IN THIS GROUP:\n{other_agents_info}")
         
-        # 5. Memory context
-        if memory_context:
-            prompt_parts.append(f"\nWHAT YOU REMEMBER:\n{memory_context}")
+        # 5. Long-term context
+        if long_term_context:
+            prompt_parts.append(f"LONG-TERM USER MEMORY:\n{long_term_context}")
+            
+        # 6. Medium-term context
+        medium_term_str = self._format_medium_term_context(medium_term_context)
+        prompt_parts.append(f"CONVERSATION STATE (MEDIUM-TERM):\n{medium_term_str}")
         
         return "\n\n".join(prompt_parts)
+
+    def _format_medium_term_context(self, context: Dict | None) -> str:
+        """Format medium-term context (topic, tone, open threads)."""
+        if not context:
+            return "No specific topic or active threads currently tracked."
+            
+        parts = []
+        if topic := context.get("current_topic"):
+            parts.append(f"- Current Topic: {topic}")
+        if tone := context.get("emotional_tone"):
+            parts.append(f"- Emotional Tone: {tone}")
+        if threads := context.get("open_threads"):
+            if isinstance(threads, list) and threads:
+                parts.append(f"- Open Threads: {', '.join(threads)}")
+            elif isinstance(threads, str):
+                parts.append(f"- Open Threads: {threads}")
+                
+        return "\n".join(parts) if parts else "No specific topic tracked."
     
     def _generate_personality_description(self, agent: Agent) -> str:
         """Generate personality description from agent traits."""
@@ -243,7 +291,8 @@ async def build_context(
     user: User,
     recent_messages: List[ChatMessage],
     is_group: bool = False,
-    memory_context: str | None = None,
+    long_term_context: str | None = None,
+    medium_term_context: Dict | None = None,
     other_agents: List[Agent] | None = None
 ) -> List[Dict[str, str]]:
     """
@@ -253,9 +302,10 @@ async def build_context(
         db: Database session
         agent: Agent responding
         user: User in conversation
-        recent_messages: Recent messages
+        recent_messages: Recent messages (Short-term)
         is_group: Whether this is a group chat
-        memory_context: Memory string
+        long_term_context: Long-term memory string
+        medium_term_context: Medium-term conversation state
         other_agents: Other agents (for group)
         
     Returns:
@@ -268,7 +318,8 @@ async def build_context(
             agent=agent,
             user=user,
             recent_messages=recent_messages,
-            memory_context=memory_context,
+            long_term_context=long_term_context,
+            medium_term_context=medium_term_context,
             other_agents=other_agents
         )
     else:
@@ -276,5 +327,6 @@ async def build_context(
             agent=agent,
             user=user,
             recent_messages=recent_messages,
-            memory_context=memory_context
+            long_term_context=long_term_context,
+            medium_term_context=medium_term_context
         )

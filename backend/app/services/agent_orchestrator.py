@@ -8,6 +8,7 @@ from app.models.chat_participant import ChatParticipant
 from app.models.agent import Agent
 from app.orchestration.context_builder import build_context
 from app.orchestration.response_generator import generate_agent_response
+from app.services.context_service import ContextService
 from app.services.enhanced_websocket_manager import enhanced_manager
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -57,7 +58,8 @@ class AgentOrchestrator:
                 logger.error(f"Chat {chat_id} not found in orchestrator")
                 return
 
-            # Load recent conversation history (last 15 messages)
+            # Load recent conversation history (Short-term context: sliding window 15 messages)
+            # This selection is O(n) where n is small (15)
             msg_result = await db.execute(
                 select(ChatMessage)
                 .where(ChatMessage.chat_id == chat_id)
@@ -67,13 +69,32 @@ class AgentOrchestrator:
             # Reversing to get chronological order [oldest -> newest]
             recent_messages = msg_result.scalars().all()[::-1]
 
+            # Initialize Context Service
+            context_service = ContextService(db)
+
+            # Trigger long-term memory update asynchronously (User Memory)
+            # Find the actual message content from the triggering message
+            trigger_msg_res = await db.execute(select(ChatMessage).where(ChatMessage.id == triggering_message_id))
+            trigger_msg = trigger_msg_res.scalar_one_or_none()
+            if trigger_msg and trigger_msg.content:
+                # We trigger it but don't await it to avoid blocking the response flow
+                # In a full production system, use BackgroundTasks or a task queue.
+                asyncio.create_task(context_service.trigger_long_term_memory_update(
+                    user_id=chat.user_id,
+                    agent_id=chat.participants[0].agent_id, # Simplified for personal chats
+                    message_content=trigger_msg.content
+                ))
+
+            # Update Medium-Term Context asynchronously (Conversation State)
+            # Every 5 messages, we analyze the conversation state (topic, tone, etc.)
+            await context_service.update_medium_term_context(chat, recent_messages)
+
             # Identify which agents should respond.
             all_agents = [p.agent for p in chat.participants]
             
             if chat.chat_type == ChatType.PERSONAL:
                 agents_to_respond = all_agents
             else:
-                # In GROUP chats, pick a random number of agents (1-3) to respond
                 num_to_pick = min(len(all_agents), random.randint(1, 3))
                 agents_to_respond = random.sample(all_agents, num_to_pick)
 
@@ -81,7 +102,6 @@ class AgentOrchestrator:
 
             for i, agent in enumerate(agents_to_respond):
                 try:
-                    # In group chats, add a natural delay before the next agent speaks
                     if chat.chat_type == ChatType.GROUP and i > 0:
                         delay = random.uniform(
                             settings.GROUP_TURN_DELAY_MIN,
@@ -92,15 +112,25 @@ class AgentOrchestrator:
 
                     logger.debug(f"Generating response for agent: {agent.name}")
                     
-                    # 1. Build context (layered prompts + history)
-                    # Note: memory_context is skipped for now as simple extraction is still being refactored
+                    # 1. Fetch Long-Term Context (User Memory/Preferences)
+                    long_term_context = await context_service.get_long_term_context(
+                        user_id=chat.user_id,
+                        agent_id=agent.id
+                    )
+                    
+                    # 2. Build layered context
+                    # Order: Governing -> Personality -> Long-Term -> Medium-Term -> Short-Term
                     context = await build_context(
                         db=db,
                         agent=agent,
                         user=chat.user,
                         recent_messages=recent_messages,
-                        is_group=chat.chat_type == ChatType.GROUP
+                        is_group=chat.chat_type == ChatType.GROUP,
+                        long_term_context=long_term_context,
+                        medium_term_context=chat.context_state
                     )
+                    
+                    logger.info(f"Tiered context built for {agent.name}. ST: {len(recent_messages)}, MT: {bool(chat.context_state)}, LT: {bool(long_term_context)}")
                     
                     logger.info(f"Context built for {agent.name} with {len(context)} messages")
 

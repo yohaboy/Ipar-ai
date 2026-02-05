@@ -1,8 +1,8 @@
-"""Initial schema
+"""initial_schema_with_context
 
-Revision ID: 4eb8f3f000a9
+Revision ID: da20559cc60d
 Revises: 
-Create Date: 2026-01-31 19:27:04.969385
+Create Date: 2026-02-05 08:25:39.857226
 
 """
 from typing import Sequence, Union
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = '4eb8f3f000a9'
+revision: str = 'da20559cc60d'
 down_revision: Union[str, None] = None
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
@@ -42,6 +42,7 @@ def upgrade() -> None:
     sa.Column('age', sa.Integer(), nullable=False),
     sa.Column('onboarding_completed', sa.Boolean(), nullable=False),
     sa.Column('onboarding_answers', sa.JSON(), nullable=True),
+    sa.Column('timezone', sa.String(length=50), nullable=False),
     sa.Column('created_at', sa.DateTime(), nullable=False),
     sa.Column('last_seen', sa.DateTime(), nullable=False),
     sa.CheckConstraint('age >= 18', name='user_age_minimum'),
@@ -71,6 +72,7 @@ def upgrade() -> None:
     sa.Column('base_system_prompt', sa.Text(), nullable=True),
     sa.Column('is_online', sa.Boolean(), nullable=False),
     sa.Column('last_seen', sa.DateTime(), nullable=False),
+    sa.Column('entered_at', sa.DateTime(), nullable=False),
     sa.Column('created_at', sa.DateTime(), nullable=False),
     sa.Column('updated_at', sa.DateTime(), nullable=False),
     sa.ForeignKeyConstraint(['owner_user_id'], ['users.id'], ondelete='CASCADE'),
@@ -88,6 +90,7 @@ def upgrade() -> None:
     sa.Column('last_message_at', sa.DateTime(), nullable=False),
     sa.Column('created_at', sa.DateTime(), nullable=False),
     sa.Column('updated_at', sa.DateTime(), nullable=False),
+    sa.Column('context_state', sa.JSON(), nullable=True),
     sa.ForeignKeyConstraint(['user_id'], ['users.id'], ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id')
     )

@@ -1,7 +1,7 @@
 """Chat model - represents conversations."""
 from datetime import datetime
 from typing import TYPE_CHECKING
-from sqlalchemy import Integer, String, Boolean, DateTime, ForeignKey, Enum as SQLEnum, ARRAY
+from sqlalchemy import Integer, String, Boolean, DateTime, ForeignKey, Enum as SQLEnum, ARRAY, JSON
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 import enum
 
@@ -60,6 +60,9 @@ class Chat(Base):
         onupdate=datetime.utcnow,
         nullable=False
     )
+    
+    # Context State (Medium-Term Context)
+    context_state: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     
     # Relationships
     user: Mapped["User"] = relationship("User", back_populates="chats")

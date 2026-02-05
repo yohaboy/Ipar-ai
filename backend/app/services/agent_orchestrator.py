@@ -73,53 +73,60 @@ class AgentOrchestrator:
             context_service = ContextService(db)
 
             # Trigger long-term memory update asynchronously (User Memory)
-            # Find the actual message content from the triggering message
+            # In a full production system, use BackgroundTasks.
             trigger_msg_res = await db.execute(select(ChatMessage).where(ChatMessage.id == triggering_message_id))
             trigger_msg = trigger_msg_res.scalar_one_or_none()
             if trigger_msg and trigger_msg.content:
-                # We trigger it but don't await it to avoid blocking the response flow
-                # In a full production system, use BackgroundTasks or a task queue.
                 asyncio.create_task(context_service.trigger_long_term_memory_update(
                     user_id=chat.user_id,
-                    agent_id=chat.participants[0].agent_id, # Simplified for personal chats
+                    agent_id=chat.participants[0].agent_id, # Base agent for general user memory
                     message_content=trigger_msg.content
                 ))
 
-            # Update Medium-Term Context asynchronously (Conversation State)
-            # Every 5 messages, we analyze the conversation state (topic, tone, etc.)
-            await context_service.update_medium_term_context(chat, recent_messages)
-
-            # Identify which agents should respond.
-            all_agents = [p.agent for p in chat.participants]
+            # Identify which agents are online and COULD respond.
+            all_participants = chat.participants
+            all_agents = [p.agent for p in all_participants]
+            online_participants = [p for p in all_participants if p.agent.is_online]
             
+            # Update Shared Group Context (Canonical view)
+            # This is awaited to ensure all agents have the latest 'topic'
+            await context_service.update_shared_group_context(chat, recent_messages)
+            
+            if not online_participants:
+                logger.info("No online agents found to respond. Updating shared context anyway.")
+                await db.commit() # Save shared context update
+                return
+
+            # Determine responders from online agents
             if chat.chat_type == ChatType.PERSONAL:
-                agents_to_respond = all_agents
+                agents_to_respond = [(online_participants[0], online_participants[0].agent)]
             else:
-                num_to_pick = min(len(all_agents), random.randint(1, 3))
-                agents_to_respond = random.sample(all_agents, num_to_pick)
+                # In GROUP chats, pick a random number of online agents (1-3) to respond
+                num_to_pick = min(len(online_participants), random.randint(1, 3))
+                chosen = random.sample(online_participants, num_to_pick)
+                agents_to_respond = [(p, p.agent) for p in chosen]
 
-            logger.info(f"Agents identified for response: {[a.name for a in agents_to_respond]}")
+            logger.info(f"Responders: {[a.name for p, a in agents_to_respond]}")
 
-            for i, agent in enumerate(agents_to_respond):
+            # Turn-taking: we process them one by one but prepare context carefully
+            for i, (participant, agent) in enumerate(agents_to_respond):
                 try:
+                    # Respect turn delays in group chats
                     if chat.chat_type == ChatType.GROUP and i > 0:
-                        delay = random.uniform(
-                            settings.GROUP_TURN_DELAY_MIN,
-                            settings.GROUP_TURN_DELAY_MAX
-                        )
-                        logger.info(f"Group chat: Waiting {delay:.2f}s before {agent.name} responds")
+                        delay = random.uniform(settings.GROUP_TURN_DELAY_MIN, settings.GROUP_TURN_DELAY_MAX)
                         await asyncio.sleep(delay)
 
-                    logger.debug(f"Generating response for agent: {agent.name}")
-                    
-                    # 1. Fetch Long-Term Context (User Memory/Preferences)
+                    # Update agent's personal perception of the chat state
+                    # We await this to ensure the agent is "aware" of the latest events
+                    await context_service.update_agent_medium_term_context(participant, recent_messages)
+
+                    # 1. Fetch Long-Term Context (User Memory)
                     long_term_context = await context_service.get_long_term_context(
                         user_id=chat.user_id,
                         agent_id=agent.id
                     )
                     
-                    # 2. Build layered context
-                    # Order: Governing -> Personality -> Long-Term -> Medium-Term -> Short-Term
+                    # 2. Build multi-layered context
                     context = await build_context(
                         db=db,
                         agent=agent,
@@ -127,7 +134,9 @@ class AgentOrchestrator:
                         recent_messages=recent_messages,
                         is_group=chat.chat_type == ChatType.GROUP,
                         long_term_context=long_term_context,
-                        medium_term_context=chat.context_state
+                        medium_term_context=participant.context_state,  # Per-agent MT
+                        shared_group_context=chat.context_state,         # Canonical MT
+                        other_agents=[a for a in all_agents if a.id != agent.id]
                     )
                     
                     logger.info(f"Tiered context built for {agent.name}. ST: {len(recent_messages)}, MT: {bool(chat.context_state)}, LT: {bool(long_term_context)}")

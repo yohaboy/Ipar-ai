@@ -1,7 +1,7 @@
 """Chat participant model - links agents to chats."""
 from datetime import datetime
 from typing import TYPE_CHECKING
-from sqlalchemy import Integer, DateTime, ForeignKey
+from sqlalchemy import Integer, DateTime, ForeignKey, JSON
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base_class import Base
@@ -35,6 +35,9 @@ class ChatParticipant(Base):
     
     # Participant state
     last_read_message_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    
+    # Per-agent Medium-Term Context
+    context_state: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     
     # Timestamps
     joined_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)

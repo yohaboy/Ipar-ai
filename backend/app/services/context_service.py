@@ -5,6 +5,7 @@ from sqlalchemy import select, and_
 from app.models.memory import LongTermMemory, MemoryType
 from app.models.chat import Chat
 from app.models.chat_message import ChatMessage
+from app.models.chat_participant import ChatParticipant
 from app.core.logging import get_logger
 from app.core.model_manager import model_manager
 import json
@@ -53,65 +54,108 @@ class ContextService:
             logger.error(f"Error fetching long-term context: {e}")
             return ""
 
-    async def update_medium_term_context(self, chat: Chat, recent_messages: List[ChatMessage]):
+    async def update_shared_group_context(self, chat: Chat, recent_messages: List[ChatMessage]):
         """
-        Analyze conversation to update topic, tone, and open threads.
-        This is an O(n) operation with small n (last 10-20 messages).
+        Update canonical shared group state (topic, general tone, active threads).
+        Stored in Chat.context_state.
         """
-        # Only update every 5 messages or if no context exists
         if not chat.context_state or len(recent_messages) % 5 == 0:
-            logger.info(f"Updating medium-term context for chat {chat.id}")
-            
+            logger.info(f"Updating shared group context for chat {chat.id}")
             try:
-                # Prepare messages for analysis
-                history = "\n".join([f"{'User' if m.sender_user_id else 'Agent'}: {m.content}" for m in recent_messages[-10:]])
+                history = "\n".join([f"{'User' if m.sender_user_id else 'Agent'}: {m.content}" for m in recent_messages[-15:]])
                 
-                analysis_prompt = f"""Analyze the following conversation snippet and update the conversation state.
+                analysis_prompt = f"""Analyze this group conversation and update the SHARED GROUP STATE.
                 
-Current state: {json.dumps(chat.context_state or {})}
+Current Shared State: {json.dumps(chat.context_state or {})}
 
-Conversation snippet:
+Conversation History:
 {history}
 
-Return a JSON object with:
-- current_topic: (string) short description of the main topic
-- emotional_tone: (string) current mood/tone
-- open_threads: (list of strings) unresolved questions or active sub-topics
-
-Rules:
-- If a topic has changed, overwrite current_topic.
-- If a thread is resolved, remove it.
-- Keep it concise.
+Return JSON with:
+- current_topic: (string) core topic of discussion
+- group_tone: (string) general emotional atmosphere
+- active_threads: (list of strings) unresolved threads or pending questions for the group
+- last_interaction_at: (ISO timestamp)
 """
 
                 current_model = model_manager.get_current_model()
                 response = await self.client.chat.completions.create(
                     model=current_model,
                     messages=[
-                        {"role": "system", "content": "You are a conversation analyst. Return only valid JSON."},
+                        {"role": "system", "content": "You are a group conversation architect. Return only valid JSON."},
                         {"role": "user", "content": analysis_prompt}
                     ],
-                    temperature=0.3,
-                    max_tokens=250,
+                    temperature=0.2
                 )
                 
-                content = response.choices[0].message.content.strip()
-                # Clean JSON
-                if content.startswith("```"):
-                    content = content.split("```")[1]
-                    if content.startswith("json"):
-                        content = content[4:].strip()
-                
-                new_state = json.loads(content)
-                new_state["updated_at"] = str(ChatMessage.created_at) # Placeholder for now
-
-                # Idempotent update
-                chat.context_state = new_state
-                # Note: Session commit is handled by the caller (orchestrator)
-                
-                logger.debug(f"Updated context_state for chat {chat.id}: {new_state}")
+                content = self._clean_json_content(response.choices[0].message.content)
+                chat.context_state = json.loads(content)
+                logger.debug(f"Updated shared context for chat {chat.id}")
             except Exception as e:
-                logger.error(f"Failed to update medium-term context: {e}")
+                logger.error(f"Failed to update shared context: {e}")
+
+    async def update_agent_medium_term_context(self, participant: ChatParticipant, recent_messages: List[ChatMessage]):
+        """
+        Update per-agent view of the conversation (agent's perspective on user and other agents).
+        Stored in ChatParticipant.context_state.
+        """
+        if not participant.context_state or len(recent_messages) % 5 == 0:
+            logger.info(f"Updating agent {participant.agent_id} Medium-Term context in chat {participant.chat_id}")
+            try:
+                history = "\n".join([f"{'User' if m.sender_user_id else 'Agent'}: {m.content}" for m in recent_messages[-10:]])
+                
+                analysis_prompt = f"""Analyze the conversation from YOUR (the agent's) perspective.
+                
+Your Current Perspective: {json.dumps(participant.context_state or {})}
+
+Recent History:
+{history}
+
+Return JSON with:
+- my_perception_of_user: (string) how you currently feel about the user
+- my_perception_of_other_agents: (dict) mapping agent names/IDs to your current view of them
+- unresolved_for_me: (list) things YOU specifically need to address or follow up on
+- emotional_tone_for_me: (string) how you are feeling in this moment
+"""
+
+                current_model = model_manager.get_current_model()
+                response = await self.client.chat.completions.create(
+                    model=current_model,
+                    messages=[
+                        {"role": "system", "content": "You are an AI agent analyzing your own conversational state. Return only valid JSON."},
+                        {"role": "user", "content": analysis_prompt}
+                    ],
+                    temperature=0.3
+                )
+                
+                content = self._clean_json_content(response.choices[0].message.content)
+                participant.context_state = json.loads(content)
+                logger.debug(f"Updated agent {participant.agent_id} context state")
+            except Exception as e:
+                logger.error(f"Failed to update agent medium-term context: {e}")
+
+    def _clean_json_content(self, content: str) -> str:
+        """
+        Helper to extract JSON from LLM output.
+        Handles markdown blocks, extra text, or trailing content.
+        """
+        content = content.strip()
+        
+        # Look for the first { and last }
+        start = content.find('{')
+        end = content.rfind('}')
+        
+        if start != -1 and end != -1:
+            return content[start:end+1].strip()
+            
+        # Fallback to markdown cleaning if markers exist but no braces found (unlikely for valid JSON)
+        if content.startswith("```"):
+            lines = content.split("\n")
+            if lines[0].startswith("```json"):
+                return "\n".join(lines[1:-1]).strip()
+            return "\n".join(lines[1:-1]).strip()
+            
+        return content
 
     async def trigger_long_term_memory_update(self, user_id: int, agent_id: int, message_content: str):
         """

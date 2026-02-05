@@ -77,7 +77,8 @@ class ContextBuilder:
         user: User,
         recent_messages: List[ChatMessage],
         long_term_context: str | None = None,
-        medium_term_context: Dict | None = None,
+        agent_medium_term_context: Dict | None = None,
+        shared_group_context: Dict | None = None,
         other_agents: List[Agent] | None = None
     ) -> List[Dict[str, str]]:
         """
@@ -88,7 +89,8 @@ class ContextBuilder:
             user: User model
             recent_messages: Recent group messages (Short-term context)
             long_term_context: Formatted long-term memory string
-            medium_term_context: Dict containing current topic, tone, etc.
+            agent_medium_term_context: Dict containing agent's specific view
+            shared_group_context: Dict containing common group state
             other_agents: Other agents in the group
             
         Returns:
@@ -98,7 +100,8 @@ class ContextBuilder:
         system_prompt = self._build_group_system_prompt(
             agent,
             long_term_context,
-            medium_term_context,
+            agent_medium_term_context,
+            shared_group_context,
             other_agents or []
         )
         
@@ -185,38 +188,75 @@ class ContextBuilder:
         self,
         agent: Agent,
         long_term_context: str | None,
-        medium_term_context: Dict | None,
+        agent_medium_term_context: Dict | None,
+        shared_group_context: Dict | None,
         other_agents: List[Agent]
     ) -> str:
-        """Build system prompt for group agent with strict ordering."""
+        """
+        Build system prompt for group agent with strict ordering:
+        1. Governing rules
+        2. Agent personality
+        3. Agent long-term context (User memory from this agent's lens)
+        4. Agent medium-term context (Per-agent group perspective)
+        5. Shared group context (Canonical state)
+        """
         
         # 1. Governing rules
         prompt_parts = [get_governing_prompt()]
         
-        # 2. Group rules
+        # 2. Agent personality
         prompt_parts.append(get_group_rules_prompt())
         
-        # 3. Agent personality (group-specific)
         if agent.group_personality_type:
             personality_prompt = get_agent_personality_prompt(
                 agent.group_personality_type.value
             )
             prompt_parts.append(personality_prompt)
         
-        # 4. Other agents info
+        # Other agents info
         if other_agents:
             other_agents_info = self._format_other_agents(other_agents)
             prompt_parts.append(f"OTHER PEOPLE IN THIS GROUP:\n{other_agents_info}")
         
-        # 5. Long-term context
+        # 3. Agent long-term context (User memory)
         if long_term_context:
-            prompt_parts.append(f"LONG-TERM USER MEMORY:\n{long_term_context}")
+            prompt_parts.append(f"LONG-TERM USER MEMORY (YOUR PERSPECTIVE):\n{long_term_context}")
             
-        # 6. Medium-term context
-        medium_term_str = self._format_medium_term_context(medium_term_context)
-        prompt_parts.append(f"CONVERSATION STATE (MEDIUM-TERM):\n{medium_term_str}")
+        # 4. Agent medium-term context (Your perspective on this chat)
+        if agent_medium_term_context:
+            mt_str = self._format_agent_perspective(agent_medium_term_context)
+            prompt_parts.append(f"YOUR CURRENT PERSPECTIVE ON THIS GROUP:\n{mt_str}")
+            
+        # 5. Shared group context (Canonical state)
+        if shared_group_context:
+            shared_str = self._format_shared_context(shared_group_context)
+            prompt_parts.append(f"SHARED GROUP CONTEXT (COMMON KNOWLEDGE):\n{shared_str}")
         
         return "\n\n".join(prompt_parts)
+
+    def _format_agent_perspective(self, context: Dict) -> str:
+        """Format per-agent medium-term context."""
+        parts = []
+        if p_user := context.get("my_perception_of_user"):
+            parts.append(f"- Perspective on User: {p_user}")
+        if p_agents := context.get("my_perception_of_other_agents"):
+            parts.append(f"- Perspective on others: {p_agents}")
+        if tone := context.get("emotional_tone_for_me"):
+            parts.append(f"- Your current mood: {tone}")
+        if unresolved := context.get("unresolved_for_me"):
+            parts.append(f"- Your tasks/unresolved items: {unresolved}")
+        return "\n".join(parts) if parts else "No specific perspective recorded yet."
+
+    def _format_shared_context(self, context: Dict) -> str:
+        """Format common group knowledge."""
+        parts = []
+        if topic := context.get("current_topic"):
+            parts.append(f"- Group Topic: {topic}")
+        if tone := context.get("group_tone"):
+            parts.append(f"- Group Tone: {tone}")
+        if threads := context.get("active_threads"):
+            parts.append(f"- Active Threads: {threads}")
+        return "\n".join(parts) if parts else "Conversation just started."
 
     def _format_medium_term_context(self, context: Dict | None) -> str:
         """Format medium-term context (topic, tone, open threads)."""
@@ -293,23 +333,11 @@ async def build_context(
     is_group: bool = False,
     long_term_context: str | None = None,
     medium_term_context: Dict | None = None,
+    shared_group_context: Dict | None = None,
     other_agents: List[Agent] | None = None
 ) -> List[Dict[str, str]]:
     """
     Helper function to build context.
-    
-    Args:
-        db: Database session
-        agent: Agent responding
-        user: User in conversation
-        recent_messages: Recent messages (Short-term)
-        is_group: Whether this is a group chat
-        long_term_context: Long-term memory string
-        medium_term_context: Medium-term conversation state
-        other_agents: Other agents (for group)
-        
-    Returns:
-        Context messages for LLM
     """
     builder = ContextBuilder(db)
     
@@ -319,7 +347,8 @@ async def build_context(
             user=user,
             recent_messages=recent_messages,
             long_term_context=long_term_context,
-            medium_term_context=medium_term_context,
+            agent_medium_term_context=medium_term_context,
+            shared_group_context=shared_group_context,
             other_agents=other_agents
         )
     else:

@@ -241,11 +241,11 @@ class AgentOrchestrator:
             # 2. No agent may speak twice in a row (STRICT)
             if agent.id == last_speaker_agent_id:
                 continue
-                
+
             # 3. No agent may speak more than once every N turns (Exempt if directly addressed)
             if not is_directly_addressed:
                 recent_turns_by_agent = [m for m in recent_messages[-6:] if m.sender_agent_id == agent.id]
-                if len(recent_turns_by_agent) >= 3 and not (triggering_message and triggering_message.sender_user_id):
+                if len(recent_turns_by_agent) >= 3:
                     continue
 
             score = await self._calculate_speak_score(
@@ -266,10 +266,9 @@ class AgentOrchestrator:
             logger.info(f"SpeakScore | chat={chat.id} agent={a.name} score={score:.2f}")
         
         # Pick responders
-        # DEFAULT: Max 1 responder.
-        # UPGRADE: Max 2 only if the message is group-directed and from USER.
+        # Any message addressing the group allows up to 2 responders
         group_indicators = ["everyone", "guys", "all", "team", "you both", "you all"]
-        is_group_directed = triggering_message and triggering_message.sender_user_id and any(word in triggering_message.content.lower() for word in group_indicators)
+        is_group_directed = triggering_message and any(word in triggering_message.content.lower() for word in group_indicators)
         max_responders = 2 if is_group_directed else 1
 
         responders = []
@@ -279,11 +278,13 @@ class AgentOrchestrator:
             if len(responders) >= max_responders:
                 break
         
-        # Fail-safe: Always ensure someone replies to the user
-        if triggering_message and triggering_message.sender_user_id and not responders and eligibility_list:
-            best_score, best_p, best_a = eligibility_list[0]
-            logger.info(f"Failsafe triggered: {best_a.name} selected as primary responder")
-            responders.append((best_p, best_a))
+        # Fail-safe: Always ensure a response to direct address or User messages
+        if triggering_message and not responders and eligibility_list:
+            is_directly_addressed = any(a.name.lower() in triggering_message.content.lower() for _, _, a in eligibility_list)
+            if is_directly_addressed or triggering_message.sender_user_id:
+                best_score, best_p, best_a = eligibility_list[0]
+                logger.info(f"Failsafe triggered: {best_a.name} responding to {'direct mention' if is_directly_addressed else 'user'}")
+                responders.append((best_p, best_a))
                 
         return responders
 
@@ -305,15 +306,13 @@ class AgentOrchestrator:
             return score
 
         content_lower = triggering_message.content.lower()
-        is_user_msg = bool(triggering_message.sender_user_id)
         
         is_direct_address = agent.name.lower() in content_lower
         is_question = content_lower.endswith('?')
-        is_priority = is_user_msg or is_direct_address
 
         # 0. Group Address Boost (+0.1)
         group_indicators = ["everyone", "guys", "all", "team", "you all"]
-        if is_user_msg and any(w in content_lower for w in group_indicators):
+        if any(w in content_lower for w in group_indicators):
             score += 0.1
 
         # 1. Direct Address (+0.6)
@@ -325,9 +324,8 @@ class AgentOrchestrator:
             score += 0.3
 
         # 3. Message Priority Baseline (+0.2)
-        # Directly addressed peer messages now have user-level priority
-        if is_priority:
-            score += 0.2
+        # Every message carries a baseline weight of attention
+        score += 0.2
 
         # 4. Persistence of unresolved items (+0.1)
         if participant_context and participant_context.get("unresolved_for_me"):
@@ -345,16 +343,9 @@ class AgentOrchestrator:
             score += 0.05
 
         # 7. SCALE AND DAMPENING
-        # PEER-TO-PEER SOCIAL OBLIGATION:
-        # If directly addressed by a peer, do NOT downscale. 
-        if not is_user_msg:
-            if is_direct_address:
-                # Direct peer questions must ALWAYS pass the threshold
-                if is_question:
-                    score = max(score, 0.7)
-            else:
-                # Pure background agent chatter = Slightly dampened (0.8x)
-                score *= 0.8
+        # If directly addressed, ensure a high score floor for certainty
+        if is_direct_address and is_question:
+            score = max(score, 0.7)
 
         return min(score, 1.0)
 

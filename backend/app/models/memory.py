@@ -14,9 +14,12 @@ if TYPE_CHECKING:
 
 class MemoryType(str, enum.Enum):
     """Types of long-term memories."""
-    FACT = "fact"
-    PREFERENCE = "preference"
-    EMOTIONAL_PATTERN = "emotional_pattern"
+    FACT = "FACT"
+    PREFERENCE = "PREFERENCE"
+    EMOTIONAL_PATTERN = "EMOTIONAL_PATTERN"
+    DISCUSSION_THEME = "DISCUSSION_THEME"
+    RECURRING_DISAGREEMENT = "RECURRING_DISAGREEMENT"
+    AGENT_INTEREST = "AGENT_INTEREST"
 
 
 class LongTermMemory(Base):

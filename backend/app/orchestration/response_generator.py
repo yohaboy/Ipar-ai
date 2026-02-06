@@ -65,21 +65,27 @@ class ResponseGenerator:
                 bleed_detected = False
                 
                 # 1. Check for other agents' names in dialogue format
-                # If the response starts with "[OtherName]:"
+                # If the response starts with "[Name at Time]:" or "[Name]:"
                 if response_text.startswith("[") and "]:" in response_text:
-                    header = response_text.split("]:")[0] + "]"
-                    if header.lower() != f"[{agent.name.lower()}]":
+                    header_part = response_text.split("]:")[0]
+                    # Extract name from "[Name at HH:MM:SS]" or "[Name]"
+                    header_name = header_part[1:].split(" at ")[0].strip()
+                    
+                    if header_name.lower() != agent.name.lower():
                         bleed_detected = True
-                        logger.warning(f"Identity bleed detected (header): {header} vs {agent.name}")
+                        logger.warning(f"Identity bleed detected (header): {header_part}] vs {agent.name}")
+                    else:
+                        # It's the right agent, just strip the header they shouldn't have included
+                        response_text = response_text.split("]:", 1)[1].strip()
+                        logger.info(f"Stripped self-header from {agent.name}'s response")
 
                 # 2. Check for first-person dialogue from a different agent in the body
-                # (e.g. including "[Sarah]: hello" inside the response if I am Alex)
                 if not bleed_detected:
-                    # Look for [Name]: patterns where Name != current agent name
-                    # Allow [User]: or common names
-                    dialogue_match = re.search(r"\[([a-zA-Z0-9_\s]+)\]:", response_text)
+                    # Look for [Name]: or [Name at Time]: patterns
+                    # Regex matches [X] followed by : or [X at Y] followed by :
+                    dialogue_match = re.search(r"\[([a-zA-Z0-9_\s]+)(?:\s+at\s+\d{2}:\d{2}:\d{2})?\]:", response_text)
                     if dialogue_match:
-                        found_name = dialogue_match.group(1)
+                        found_name = dialogue_match.group(1).strip()
                         if found_name.lower() != agent.name.lower():
                             bleed_detected = True
                             logger.warning(f"Identity bleed detected (inline): {found_name} in {agent.name}'s response")
@@ -117,6 +123,26 @@ class ResponseGenerator:
                         if len(parts) > 1:
                             return parts[1].strip()
                     return "..." # Minimal fallback
+
+                # 3. Check for amnesia (Requirement 5)
+                # If the agent claims ignorance but context is rich
+                amnesia_phrases = ["i don't know", "i'm not sure", "i have no idea", "i don't remember", "no context"]
+                if any(p in response_text.lower() for p in amnesia_phrases):
+                    # Check if there's actually something they SHOULD know (heuristic: context has topics or memories)
+                    has_context = any("TOPIC" in str(sys_msg.get("content", "")) or "MEMORY" in str(sys_msg.get("content", "")) 
+                                      for sys_msg in context if sys_msg.get("role") == "system")
+                    
+                    if has_context and not is_retry_with_lock:
+                        logger.info(f"Amnesia detected for {agent.name}. Forcing continuity reinforcement.")
+                        reinforced_context = context.copy()
+                        reinforced_context.insert(0, {
+                            "role": "system",
+                            "content": (
+                                "CONTINUITY REINFORCEMENT: You just claimed you don't know something that is discussed in the context. "
+                                "You MUST assume you remember it. Do not apologize. Respond naturally using the provided memory/state."
+                            )
+                        })
+                        return await self.generate_response(reinforced_context, agent, temperature, max_tokens, is_retry_with_lock=True)
 
                 logger.info(f"Generated response for {agent.name}: {len(response_text)} chars")
                 return response_text

@@ -56,33 +56,21 @@ class ContextService:
 
     async def update_shared_group_context(self, chat: Chat, recent_messages: List[ChatMessage]):
         """
-        Update canonical shared group state (topic, general tone, active threads).
-        Stored in Chat.context_state.
+        Update shared group state every 5 messages.
         """
-        if not chat.context_state or len(recent_messages) % 5 == 0:
+        if not chat.context_state or (recent_messages and recent_messages[-1].id % 5 == 0):
             logger.info(f"Updating shared group context for chat {chat.id}")
             try:
-                history = "\n".join([f"{'User' if m.sender_user_id else 'Agent'}: {m.content}" for m in recent_messages[-15:]])
+                # Reduced analysis window (25 messages is usually enough for state)
+                history = "\n".join([f"[{'U' if m.sender_user_id else 'A'} at {m.created_at.strftime('%H:%M')}]: {m.content}" for m in recent_messages[-25:]])
                 
-                analysis_prompt = f"""Analyze this group conversation and update the SHARED GROUP STATE.
-                
-Current Shared State: {json.dumps(chat.context_state or {})}
-
-Conversation History:
-{history}
-
-Return JSON with:
-- current_topic: (string) core topic of discussion
-- group_tone: (string) general emotional atmosphere
-- active_threads: (list of strings) unresolved threads or pending questions for the group
-- last_interaction_at: (ISO timestamp)
-"""
+                analysis_prompt = f"Update SHARED STATE. JSON only.\nState: {json.dumps(chat.context_state or {})}\nHistory:\n{history}\nFields: active_topics (name, key_facts, contributors, unresolved_questions), group_tone, active_threads."
 
                 current_model = model_manager.get_current_model()
                 response = await self.client.chat.completions.create(
                     model=current_model,
                     messages=[
-                        {"role": "system", "content": "You are a group conversation architect. Return only valid JSON."},
+                        {"role": "system", "content": "You are a group conversation architect. Return only valid JSON. Ensure 'active_topics' reflects human-like memory of recent discussions. Do NOT drop topics unless they are genuinely finished."},
                         {"role": "user", "content": analysis_prompt}
                     ],
                     temperature=0.2
@@ -96,33 +84,21 @@ Return JSON with:
 
     async def update_agent_medium_term_context(self, participant: ChatParticipant, recent_messages: List[ChatMessage]):
         """
-        Update per-agent view of the conversation (agent's perspective on user and other agents).
-        Stored in ChatParticipant.context_state.
+        Update agent perspective every 5 messages.
         """
-        if not participant.context_state or len(recent_messages) % 5 == 0:
+        if not participant.context_state or (recent_messages and recent_messages[-1].id % 5 == 0):
             logger.info(f"Updating agent {participant.agent_id} Medium-Term context in chat {participant.chat_id}")
             try:
-                history = "\n".join([f"{'User' if m.sender_user_id else 'Agent'}: {m.content}" for m in recent_messages[-10:]])
+                # Smaller history (20 messages for personal perspective)
+                history = "\n".join([f"[{'U' if m.sender_user_id else 'A'} at {m.created_at.strftime('%H:%M')}]: {m.content}" for m in recent_messages[-20:]])
                 
-                analysis_prompt = f"""Analyze the conversation from YOUR (the agent's) perspective.
-                
-Your Current Perspective: {json.dumps(participant.context_state or {})}
-
-Recent History:
-{history}
-
-Return JSON with:
-- my_perception_of_user: (string) how you currently feel about the user
-- my_perception_of_other_agents: (dict) mapping agent names/IDs to your current view of them
-- unresolved_for_me: (list) things YOU specifically need to address or follow up on
-- emotional_tone_for_me: (string) how you are feeling in this moment
-"""
+                analysis_prompt = f"Update YOUR PERSPECTIVE. JSON only.\nCurrent: {json.dumps(participant.context_state or {})}\nHistory:\n{history}\nFields: my_perception_of_user, recent_stances (list), my_commitments (list), emotional_tone_for_me."
 
                 current_model = model_manager.get_current_model()
                 response = await self.client.chat.completions.create(
                     model=current_model,
                     messages=[
-                        {"role": "system", "content": "You are an AI agent analyzing your own conversational state. Return only valid JSON."},
+                        {"role": "system", "content": "You are an AI agent analyzing your own conversational state. Focus on continuity and recent claims. Return only valid JSON."},
                         {"role": "user", "content": analysis_prompt}
                     ],
                     temperature=0.3
@@ -159,25 +135,13 @@ Return JSON with:
 
     async def trigger_long_term_memory_update(self, user_id: int, agent_id: int, message_content: str):
         """
-        Asynchronously extract new facts/preferences for long-term memory.
-        Updates represent stable, non-stale user information.
+        Extract user info. Skip short chatty messages.
         """
+        if len(message_content) < 40:
+            return
+
         try:
-            # Prepare extraction prompt
-            extraction_prompt = f"""Extract stable user facts, preferences, or traits from this message.
-            
-Message: "{message_content}"
-
-Return a JSON list of objects:
-[
-  {{"memory_type": "fact" | "preference" | "emotional_pattern", "content": "short specific string"}}
-]
-
-Guidelines:
-- Only extract stable information (e.g., "I love hiking", "I am a doctor").
-- Ignore temporary states (e.g., "I am tired", "I'm going to the store").
-- Be conservative. If nothing stable is found, return empty list [].
-"""
+            extraction_prompt = f"Extract facts/preferences (JSON list). Message: \"{message_content}\"\nFields: memory_type (FACT|PREFERENCE|DISCUSSION_THEME|RECURRING_DISAGREEMENT|AGENT_INTEREST), content (short string)."
 
             current_model = model_manager.get_current_model()
             response = await self.client.chat.completions.create(

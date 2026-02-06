@@ -59,8 +59,9 @@ class ContextBuilder:
                 sender_name = agent.name
                 role = "assistant"
             
-            # Short-term context format: [Name]: content
-            content = f"[{sender_name}]: {msg.content}"
+            # Short-term context format: [Name at HH:MM:SS]: content
+            timestamp = msg.created_at.strftime("%H:%M:%S")
+            content = f"[{sender_name} at {timestamp}]: {msg.content}"
             messages.append({
                 "role": role,
                 "content": content
@@ -112,8 +113,9 @@ class ContextBuilder:
                 sender_name = agent_map.get(msg.sender_agent_id, "Agent")
                 role = "assistant" if msg.sender_agent_id == agent.id else "user"
             
-            # Short-term context format: [Name]: content
-            content = f"[{sender_name}]: {msg.content}"
+            # Short-term context format: [Name at HH:MM:SS]: content
+            timestamp = msg.created_at.strftime("%H:%M:%S")
+            content = f"[{sender_name} at {timestamp}]: {msg.content}"
             
             messages.append({
                 "role": role,
@@ -191,7 +193,15 @@ class ContextBuilder:
             prompt_parts.append(f"CONVERSATION STATE (MEDIUM-TERM):\n{medium_term_str}")
         
         # Behavioral constraints (from governing) - stripped down
-        prompt_parts.append("BEHAVIOR:\n- Keep messages SHORT (1-3 sentences).\n- Use casual language, contractions, and natural reactions like 'lol'.\n- Do NOT sound like an AI assistant.")
+        prompt_parts.append(
+            "BEHAVIOR RULES (CRITICAL):\n"
+            "- ASSUME CONTINUITY: You remember everything in the provided context and conversation state.\n"
+            "- NEVER say 'I don't remember', 'I have no context', or 'I am not aware' if the topic is mentioned in memory/state.\n"
+            "- Use natural references like 'As I mentioned earlier' or 'From what we were saying'.\n"
+            "- Keep messages SHORT (1-3 sentences).\n"
+            "- Use casual language, contractions, and natural reactions like 'lol'.\n"
+            "- Do NOT sound like an AI assistant."
+        )
         
         return "\n\n".join(prompt_parts)
     
@@ -213,27 +223,13 @@ class ContextBuilder:
         6. Shared group context (Canonical state)
         """
         
-        # 1. Speaker Lock block
-        speaker_lock = (
-            f"SPEAKER LOCK:\n"
-            f"You are: {agent.name}\n"
-            f"Role: {agent.description or 'Group Member'}\n\n"
-            f"You are ONLY this agent.\n"
-            f"You must speak only as yourself, in first person.\n"
-            f"You are not allowed to speak as, write for, or impersonate any other agent."
+        # 1 & 2. CORE IDENTITY (Merged for token optimization)
+        core_identity = (
+            f"CORE IDENTITY:\n"
+            f"You are {agent.name}. {agent.description or 'Group Member'}.\n"
+            f"RULES: Speak ONLY as yourself in 1st person. Never impersonate others. Never write dialogue for others. Mention others by name only."
         )
-        prompt_parts = [speaker_lock]
-        
-        # 2. Identity rules
-        identity_rules = (
-            "IDENTITY RULES:\n"
-            "- Never speak as another agent.\n"
-            "- Never write dialogue for another agent.\n"
-            "- Never refer to yourself in third person.\n"
-            "- Other agents may be mentioned by name only, in third person.\n"
-            "- If reacting to another agent’s joke or message, respond as yourself only."
-        )
-        prompt_parts.append(identity_rules)
+        prompt_parts = [core_identity]
         
         # 3. Agent personality
         personality_parts = [get_group_rules_prompt()]
@@ -272,28 +268,29 @@ class ContextBuilder:
         return "\n\n".join(prompt_parts)
 
     def _format_agent_perspective(self, context: Dict) -> str:
-        """Format per-agent medium-term context."""
+        """Compact format for per-agent medium-term context."""
         parts = []
-        if p_user := context.get("my_perception_of_user"):
-            parts.append(f"- Perspective on User: {p_user}")
-        if p_agents := context.get("my_perception_of_other_agents"):
-            parts.append(f"- Perspective on others: {p_agents}")
-        if tone := context.get("emotional_tone_for_me"):
-            parts.append(f"- Your current mood: {tone}")
-        if unresolved := context.get("unresolved_for_me"):
-            parts.append(f"- Your tasks/unresolved items: {unresolved}")
+        if val := context.get("my_perception_of_user"): parts.append(f"User: {val}")
+        if val := context.get("my_perception_of_other_agents"): parts.append(f"Others: {val}")
+        if val := context.get("recent_stances"): parts.append(f"My Stances: {', '.join(val)}")
+        if val := context.get("my_commitments"): parts.append(f"My Commitments: {', '.join(val)}")
+        if val := context.get("emotional_reactions"): parts.append(f"My Internal Reactions: {', '.join(val)}")
+        if val := context.get("emotional_tone_for_me"): parts.append(f"My Mood: {val}")
+        if val := context.get("unresolved_for_me"): parts.append(f"Unresolved: {', '.join(val)}")
         return "\n".join(parts) if parts else "No specific perspective recorded yet."
 
     def _format_shared_context(self, context: Dict) -> str:
-        """Format common group knowledge."""
+        """Compact format for common group knowledge."""
         parts = []
-        if topic := context.get("current_topic"):
-            parts.append(f"- Group Topic: {topic}")
-        if tone := context.get("group_tone"):
-            parts.append(f"- Group Tone: {tone}")
-        if threads := context.get("active_threads"):
-            parts.append(f"- Active Threads: {threads}")
-        return "\n".join(parts) if parts else "Conversation just started."
+        if topics := context.get("active_topics"):
+            for t in topics:
+                parts.append(f"* Topic '{t.get('name')}': {', '.join(t.get('key_facts', []))}. Pending: {', '.join(t.get('unresolved_questions', []))}")
+        elif topic := context.get("current_topic"):
+            parts.append(f"Topic: {topic}")
+            
+        if val := context.get("group_tone"): parts.append(f"Tone: {val}")
+        if val := context.get("active_threads"): parts.append(f"Open: {', '.join(val) if isinstance(val, list) else val}")
+        return "\n".join(parts) if parts else "New conversation."
 
     def _format_medium_term_context(self, context: Dict | None) -> str:
         """Format medium-term context (topic, tone, open threads)."""

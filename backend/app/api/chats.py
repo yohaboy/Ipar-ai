@@ -23,6 +23,7 @@ from app.schemas.chat_schemas import (
 )
 from app.core.security import get_current_user
 from app.services.enhanced_websocket_manager import enhanced_manager as manager
+from app.services.presence_manager import presence_manager
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -174,12 +175,14 @@ async def send_message(
     db: AsyncSession = Depends(get_db),
 ):
     """Send a message and trigger intelligent AI responses."""
-    # Verify ownership
     chat_query = select(Chat).where(Chat.id == chat_id, Chat.user_id == current_user.id)
     chat = (await db.execute(chat_query)).scalar_one_or_none()
     if not chat:
         raise HTTPException(status_code=404, detail="Chat not found")
         
+    # Report active user activity to Presence System
+    presence_manager.report_user_activity(current_user.id)
+
     # Create user message
     msg = ChatMessage(
         chat_id=chat_id,

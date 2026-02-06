@@ -101,8 +101,9 @@ class Settings(BaseSettings):
     AGENT_RESPONSE_TIMEOUT: int = 30  # seconds
     AGENT_MAX_RETRIES: int = 3
     
-    # Memory System
-    SHORT_TERM_MEMORY_LIMIT: int = 20  # Number of recent messages
+    # Memory System (Aggressive Token Optimization)
+    SHORT_TERM_MEMORY_LIMIT: int = 30  # Number of recent messages for analysis
+    PROMPT_HISTORY_LIMIT: int = 12     # Number of recent messages included in direct prompt
     LONG_TERM_MEMORY_CONFIDENCE_THRESHOLD: float = 0.7
     EPISODIC_MEMORY_IMPORTANCE_THRESHOLD: float = 0.6
     MEMORY_UPDATE_BATCH_SIZE: int = 10

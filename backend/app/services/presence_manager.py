@@ -5,6 +5,7 @@ Deterministic and event-driven agent availability management.
 import asyncio
 from datetime import datetime
 from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 from app.db.session import AsyncSessionLocal
 from app.models.agent import Agent
 from app.models.chat_participant import ChatParticipant
@@ -111,6 +112,48 @@ class PresenceManager:
         """Handle missed messages when agent wakes up. Separated from main loop."""
         # This is a domain event reaction, not a timed broadcast.
         pass
+
+    async def ensure_agents_online(self, chat_id: int, db):
+        """Forcefully update presence for agents in a specific chat if user is active."""
+        try:
+            from app.models.chat import Chat
+            chat_res = await db.execute(
+                select(Chat)
+                .where(Chat.id == chat_id)
+                .options(selectinload(Chat.participants).selectinload(ChatParticipant.agent))
+            )
+            chat = chat_res.scalar_one_or_none()
+            if not chat:
+                return
+
+            now = datetime.utcnow()
+            last_act = self.last_user_activity.get(chat.user_id)
+            user_active = last_act and (now - last_act).total_seconds() < 1800
+
+            if not user_active:
+                return
+
+            for p in chat.participants:
+                agent = p.agent
+                if not agent.is_online:
+                    agent.is_online = True
+                    agent.last_seen = now
+                    logger.info(f"Presence Fix: Agent {agent.name} forced ONLINE due to chat activity")
+                    
+                    # Broadcast status change
+                    payload = {
+                        "type": "presence",
+                        "data": {
+                            "agent_id": agent.id,
+                            "is_online": True,
+                            "last_seen": agent.last_seen.isoformat()
+                        }
+                    }
+                    await manager.broadcast_to_chat(payload, chat_id)
+            
+            await db.flush()
+        except Exception as e:
+            logger.error(f"Error ensuring agents online: {e}")
 
     async def start_loop(self):
         """Maintenance loop – quiet unless state changes."""

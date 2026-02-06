@@ -59,8 +59,13 @@ class ResponseGenerator:
                     continue
 
                 response_text = response.strip()
-                
-                # OUTPUT VALIDATION RULE (SILENT)
+
+                # 0. STYLE GUARD (Hard limit: 3 sentences)
+                # We split by common sentence enders but keep them
+                sentences = re.split(r'(?<=[.!?])\s+', response_text)
+                if len(sentences) > 3:
+                    logger.warning(f"Response too long for {agent.name} ({len(sentences)} sentences). Truncating.")
+                    response_text = " ".join(sentences[:3])
                 # Check for identity bleed: Using "I" or speaking as another agent
                 bleed_detected = False
                 

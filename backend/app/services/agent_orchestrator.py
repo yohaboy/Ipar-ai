@@ -123,96 +123,78 @@ class AgentOrchestrator:
                 await db.commit() # Save shared context update
                 return
 
-            # Determine responders using Speak Score and initiative rules
-            agents_to_respond = await self._determine_responders(
-                chat=chat,
-                online_participants=online_participants,
-                recent_messages=recent_messages,
-                triggering_message=trigger_msg
-            )
+            # CHAIN ORCHESTRATION LOOP
+            # This allows agents to react to the *last* thing said (User or AI)
+            current_trigger_msg = trigger_msg
+            consecutive_agent_turns = 0
 
-            if not agents_to_respond:
-                logger.info(f"No agents qualified to speak in chat {chat_id}")
-                await db.commit()
-                return
+            while consecutive_agent_turns < settings.MAX_CONSECUTIVE_AGENT_MESSAGES:
+                # 1. Determine who should speak NEXT based on the current trigger (User or AI message)
+                agents_to_respond = await self._determine_responders(
+                    chat=chat,
+                    online_participants=online_participants,
+                    recent_messages=recent_messages,
+                    triggering_message=current_trigger_msg
+                )
 
-            logger.info(f"Responders: {[a.name for p, a in agents_to_respond]}")
+                if not agents_to_respond:
+                    logger.info(f"Orchestration complete: No further responders after Turn {consecutive_agent_turns}")
+                    break
 
-            # Turn-taking: we process them one by one
-            for i, (participant, agent) in enumerate(agents_to_respond):
+                # Process the BEST responder for this single turn
+                participant, agent = agents_to_respond[0]
+                
                 try:
-                    # Respect turn delays in group chats
-                    if chat.chat_type == ChatType.GROUP and i > 0:
-                        delay = random.uniform(settings.GROUP_TURN_DELAY_MIN, settings.GROUP_TURN_DELAY_MAX)
-                        await asyncio.sleep(delay)
+                    # NATURAL TIMING DELAY (simulate human typing/thought)
+                    # For agent-to-agent interactions, the delay adds realism
+                    delay = random.uniform(settings.GROUP_TURN_DELAY_MIN, settings.GROUP_TURN_DELAY_MAX)
+                    logger.info(f"Natural delay: sleeping {delay:.2f}s before {agent.name} responds")
+                    await asyncio.sleep(delay)
 
-                    # Update agent's personal perception of the chat state
-                    # We await this to ensure the agent is "aware" of the latest events
+                    # Update agent's personal perception
                     await context_service.update_agent_medium_term_context(participant, recent_messages)
 
-                    # 1. Fetch Long-Term Context (User Memory)
-                    long_term_context = await context_service.get_long_term_context(
-                        user_id=chat.user_id,
-                        agent_id=agent.id
-                    )
-                    
-                    # 2. Build multi-layered context (Restricted to prompt history limit for token optimization)
+                    # Build context
+                    long_term_context = await context_service.get_long_term_context(user_id=chat.user_id, agent_id=agent.id)
                     prompt_messages = recent_messages[-settings.PROMPT_HISTORY_LIMIT:]
                     context = await build_context(
-                        db=db,
-                        agent=agent,
-                        user=chat.user,
+                        db=db, agent=agent, user=chat.user,
                         recent_messages=prompt_messages,
                         is_group=chat.chat_type == ChatType.GROUP,
                         long_term_context=long_term_context,
-                        medium_term_context=participant.context_state,  # Per-agent MT
-                        shared_group_context=chat.context_state,         # Canonical MT
+                        medium_term_context=participant.context_state,
+                        shared_group_context=chat.context_state,
                         other_agents=[a for a in all_agents if a.id != agent.id]
                     )
-                    
-                    logger.info(f"Tiered context built for {agent.name}. ST(Prompt): {len(prompt_messages)}, ST(Analysis): {len(recent_messages)}, MT: {bool(chat.context_state)}, LT: {bool(long_term_context)}")
-                    
-                    logger.info(f"Context built for {agent.name} with {len(context)} messages (Optimized)")
 
-                    # 2. Generate response text from LLM
+                    # Generate and Send
                     response_text = await generate_agent_response(context, agent)
-
                     if not response_text:
-                        continue
+                        # If this agent failed, we don't count it as a turn and we stop the chain for safety
+                        break
 
-                    # 3. Create and save the AI message
                     ai_msg = ChatMessage(
-                        chat_id=chat_id,
-                        sender_agent_id=agent.id,
-                        content=response_text,
-                        created_at=datetime.utcnow()
+                        chat_id=chat_id, sender_agent_id=agent.id,
+                        content=response_text, created_at=datetime.utcnow()
                     )
                     db.add(ai_msg)
-                    await db.flush() # Sync with DB to get IDs
+                    await db.flush()
                     
-                    # 4. Update chat's last activity
                     chat.last_message_at = ai_msg.created_at
-
-                    # 5. Broadcast to the user via WebSocket
-                    await enhanced_manager.broadcast_to_chat(
-                        {
-                            "type": "message",
-                            "data": ai_msg.to_dict()
-                        },
-                        chat_id
-                    )
+                    await enhanced_manager.broadcast_to_chat({"type": "message", "data": ai_msg.to_dict()}, chat_id)
                     
-                    # Add this message to recent_messages so the next agent (in group) sees it
+                    # Update loop state
                     recent_messages.append(ai_msg)
-                    
-                    logger.info(f"AI Response sent: agent={agent.name}, chat={chat_id}")
+                    current_trigger_msg = ai_msg
+                    consecutive_agent_turns += 1
+                    logger.info(f"AI Response sent: turn={consecutive_agent_turns}, agent={agent.name}, chat={chat_id}")
 
                 except openai.RateLimitError:
-                    logger.warning(f"Rate limit hit during {agent.name}'s turn. Skipping remaining responders.")
+                    logger.warning(f"Rate limit hit during {agent.name}'s turn. Ending chain.")
                     break
                 except Exception as e:
-                    logger.error(f"Error generating individual response for {agent.name}: {e}", exc_info=True)
-                    continue
+                    logger.error(f"Error in turn {consecutive_agent_turns} for {agent.name}: {e}", exc_info=True)
+                    break # Stop context chain on error
 
             # Commit all AI messages and chat updates
             await db.commit()
@@ -237,23 +219,34 @@ class AgentOrchestrator:
         # Group chat logic
         eligibility_list = []
         
-        # Identity of the last speaker to prevent double-speaking
-        last_speaker_agent_id = None
-        if recent_messages:
-            last_speaker_agent_id = recent_messages[-1].sender_agent_id
+        # Anti-Loop Safety
+        consecutive_agents = 0
+        for m in reversed(recent_messages):
+            if m.sender_agent_id: consecutive_agents += 1
+            else: break
+
+        # Identity of the last speaker
+        last_speaker_agent_id = recent_messages[-1].sender_agent_id if recent_messages else None
 
         for participant in online_participants:
             agent = participant.agent
             
-            # Rule 7: Hard cap on talkativeness
-            # 1. No agent may speak twice in a row
+            # Rule: Direct name mention OVERRIDES anti-loop and momentum suppression
+            is_directly_addressed = triggering_message and agent.name.lower() in triggering_message.content.lower()
+
+            # 1. Anti-Loop Check (Exempt if directly addressed)
+            if not is_directly_addressed and consecutive_agents >= settings.MAX_CONSECUTIVE_AGENT_MESSAGES and (triggering_message and triggering_message.sender_agent_id):
+                continue
+
+            # 2. No agent may speak twice in a row (STRICT)
             if agent.id == last_speaker_agent_id:
                 continue
                 
-            # 2. No agent may speak more than once every N turns (e.g., 3)
-            recent_turns_by_agent = [m for m in recent_messages[-4:] if m.sender_agent_id == agent.id]
-            if len(recent_turns_by_agent) >= 2: # Too talkative recently
-                continue
+            # 3. No agent may speak more than once every N turns (Exempt if directly addressed)
+            if not is_directly_addressed:
+                recent_turns_by_agent = [m for m in recent_messages[-6:] if m.sender_agent_id == agent.id]
+                if len(recent_turns_by_agent) >= 3 and not (triggering_message and triggering_message.sender_user_id):
+                    continue
 
             score = await self._calculate_speak_score(
                 agent=agent,
@@ -268,19 +261,29 @@ class AgentOrchestrator:
         # Sort by score descending
         eligibility_list.sort(key=lambda x: x[0], reverse=True)
         
+        # Log scores for tuning
+        for score, p, a in eligibility_list:
+            logger.info(f"SpeakScore | chat={chat.id} agent={a.name} score={score:.2f}")
+        
         # Pick responders
-        # DEFAULT: Max 1 responder to save tokens and avoid noise.
-        # UPGRADE: Max 2 only if the message is group-directed.
-        group_indicators = ["everyone", "guys", "all", "everyone", "team", "you both", "you all"]
-        is_group_directed = any(word in (triggering_message.content.lower() if triggering_message else "") for word in group_indicators)
+        # DEFAULT: Max 1 responder.
+        # UPGRADE: Max 2 only if the message is group-directed and from USER.
+        group_indicators = ["everyone", "guys", "all", "team", "you both", "you all"]
+        is_group_directed = triggering_message and triggering_message.sender_user_id and any(word in triggering_message.content.lower() for word in group_indicators)
         max_responders = 2 if is_group_directed else 1
 
         responders = []
         for score, p, a in eligibility_list:
-            if score >= 0.5: # Slightly higher threshold for priority
+            if score >= 0.4: # Restored threshold to ensure responsiveness
                 responders.append((p, a))
             if len(responders) >= max_responders:
                 break
+        
+        # Fail-safe: Always ensure someone replies to the user
+        if triggering_message and triggering_message.sender_user_id and not responders and eligibility_list:
+            best_score, best_p, best_a = eligibility_list[0]
+            logger.info(f"Failsafe triggered: {best_a.name} selected as primary responder")
+            responders.append((best_p, best_a))
                 
         return responders
 
@@ -294,37 +297,64 @@ class AgentOrchestrator:
     ) -> float:
         """
         Calculates a 'Speak Score' (0.0 to 1.0) based on social relevance.
+        Now treats agents as peers.
         """
-        score = 0.2 # Base baseline for "listening"
+        score = 0.2 # Restored base baseline
         
         if not triggering_message:
             return score
 
-        # 0. User Message Baseline (+0.2)
-        # If the user just spoke, agents should be more eager to respond
-        if triggering_message.sender_user_id:
-            score += 0.2
+        content_lower = triggering_message.content.lower()
+        is_user_msg = bool(triggering_message.sender_user_id)
+        
+        is_direct_address = agent.name.lower() in content_lower
+        is_question = content_lower.endswith('?')
+        is_priority = is_user_msg or is_direct_address
+
+        # 0. Group Address Boost (+0.1)
+        group_indicators = ["everyone", "guys", "all", "team", "you all"]
+        if is_user_msg and any(w in content_lower for w in group_indicators):
+            score += 0.1
 
         # 1. Direct Address (+0.6)
-        content_lower = triggering_message.content.lower()
-        if agent.name.lower() in content_lower:
+        if is_direct_address:
             score += 0.6
             
-        # 2. Topic Relevance (+0.3)
+        # 2. Question Targeting (+0.3)
+        if is_question and is_direct_address:
+            score += 0.3
+
+        # 3. Message Priority Baseline (+0.2)
+        # Directly addressed peer messages now have user-level priority
+        if is_priority:
+            score += 0.2
+
+        # 4. Persistence of unresolved items (+0.1)
+        if participant_context and participant_context.get("unresolved_for_me"):
+            score += 0.1
+
+        # 5. Topic Relevance (+0.1)
         if chat_context and "active_topics" in chat_context:
             for topic in chat_context["active_topics"]:
                 if agent.name in topic.get("contributors", []):
-                    score += 0.2
-                # Could add keyword matching for key_facts here
+                    score += 0.1
+                    break
 
-        # 3. Persistence of unresolved items (+0.2)
-        if participant_context and participant_context.get("unresolved_for_me"):
-            score += 0.2
-            
-        # 4. Initiative Rule: Silence would feel unnatural (+0.1)
-        # If quiet for a while (e.g., last 5 messages don't include this agent)
-        if not any(m.sender_agent_id == agent.id for m in recent_messages[-5:]):
-            score += 0.1
+        # 6. Global Initiative Factor (+0.05) if everyone is quiet
+        if not any(m.sender_agent_id == agent.id for m in recent_messages[-4:]):
+            score += 0.05
+
+        # 7. SCALE AND DAMPENING
+        # PEER-TO-PEER SOCIAL OBLIGATION:
+        # If directly addressed by a peer, do NOT downscale. 
+        if not is_user_msg:
+            if is_direct_address:
+                # Direct peer questions must ALWAYS pass the threshold
+                if is_question:
+                    score = max(score, 0.7)
+            else:
+                # Pure background agent chatter = Slightly dampened (0.8x)
+                score *= 0.8
 
         return min(score, 1.0)
 

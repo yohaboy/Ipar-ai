@@ -192,15 +192,13 @@ class ContextBuilder:
             medium_term_str = self._format_medium_term_context(medium_term_context)
             prompt_parts.append(f"CONVERSATION STATE (MEDIUM-TERM):\n{medium_term_str}")
         
-        # Behavioral constraints (from governing) - stripped down
+        # Behavioral constraints (STRICT)
         prompt_parts.append(
-            "BEHAVIOR RULES (CRITICAL):\n"
-            "- ASSUME CONTINUITY: You remember everything in the provided context and conversation state.\n"
-            "- NEVER say 'I don't remember', 'I have no context', or 'I am not aware' if the topic is mentioned in memory/state.\n"
-            "- Use natural references like 'As I mentioned earlier' or 'From what we were saying'.\n"
-            "- Keep messages SHORT (1-3 sentences).\n"
-            "- Use casual language, contractions, and natural reactions like 'lol'.\n"
-            "- Do NOT sound like an AI assistant."
+            "COMMUNICATION STYLE:\n"
+            "- FEELING: Friendly, chill, relaxed. Use 'yeah', 'lol', 'kinda'.\n"
+            "- LENGTH: ULTRA-SHORT. 1-2 sentences preferred. 3 sentences MAX.\n"
+            "- PEER INTERACTION: Mention other agents by name naturally if they're around. Treat them as human peers.\n"
+            "- NO ASSISTANT: Never explain yourself. Never apologize. Never act like a bot."
         )
         
         return "\n\n".join(prompt_parts)
@@ -223,11 +221,11 @@ class ContextBuilder:
         6. Shared group context (Canonical state)
         """
         
-        # 1 & 2. CORE IDENTITY (Merged for token optimization)
+        # 1 & 2. CORE IDENTITY
         core_identity = (
             f"CORE IDENTITY:\n"
-            f"You are {agent.name}. {agent.description or 'Group Member'}.\n"
-            f"RULES: Speak ONLY as yourself in 1st person. Never impersonate others. Never write dialogue for others. Mention others by name only."
+            f"You are {agent.name}. {agent.description or 'Friend'}.\n"
+            f"RULES: Speak ONLY in 1st person. Treat other agents as human peers. Mention them by name if reacting to them. Keep it chill and short."
         )
         prompt_parts = [core_identity]
         

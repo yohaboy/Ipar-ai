@@ -32,16 +32,19 @@ class ContextBuilder:
         user: User,
         recent_messages: List[ChatMessage],
         long_term_context: str | None = None,
-        medium_term_context: Dict | None = None
+        medium_term_context: Dict | None = None,
+        forced_hook: bool = False
     ) -> List[Dict[str, str]]:
         """
         Build context for personal (1:1) conversation.
         """
         # Build system prompt with exact ordering
-        system_prompt = self._build_personal_system_prompt(
+        system_prompt = await self._build_personal_system_prompt(
             agent, 
+            user,
             long_term_context,
-            medium_term_context
+            medium_term_context,
+            forced_hook=forced_hook
         )
         
         # Start with system message
@@ -79,7 +82,8 @@ class ContextBuilder:
         long_term_context: str | None = None,
         agent_medium_term_context: Dict | None = None,
         shared_group_context: Dict | None = None,
-        other_agents: List[Agent] | None = None
+        other_agents: List[Agent] | None = None,
+        forced_hook: bool = False
     ) -> List[Dict[str, str]]:
         """
         Build context for group conversation.
@@ -87,10 +91,12 @@ class ContextBuilder:
         # Build system prompt for group
         system_prompt = self._build_group_system_prompt(
             agent,
+            user,
             long_term_context,
             agent_medium_term_context,
             shared_group_context,
-            other_agents or []
+            other_agents or [],
+            forced_hook=forced_hook
         )
         
         # Start with system message
@@ -126,21 +132,17 @@ class ContextBuilder:
         
         return messages
     
-    def _build_personal_system_prompt(
+    async def _build_personal_system_prompt(
         self,
         agent: Agent,
+        user: User,
         long_term_context: str | None,
-        medium_term_context: Dict | None
+        medium_term_context: Dict | None,
+        forced_hook: bool = False
     ) -> str:
         """
-        Build system prompt for personal agent with strict ordering:
-        1. Speaker Lock block
-        2. Identity rules
-        3. Agent personality
-        4. Agent long-term memory (filtered)
-        5. Agent medium-term context
+        Build system prompt for personal agent.
         """
-        
         # 1. Speaker Lock block
         speaker_lock = (
             f"SPEAKER LOCK:\n"
@@ -150,6 +152,17 @@ class ContextBuilder:
             f"You must speak only as yourself, in first person.\n"
             f"You are not allowed to speak as, write for, or impersonate any other agent."
         )
+        
+        user_display_name = user.email.split('@')[0] if user.email else "Friend"
+
+        if forced_hook:
+            speaker_lock += (
+                f"\n\nCONVERSATIONAL HOOK:\n"
+                f"This turn marks a potential pause. If it feels natural based on the current context, "
+                f"end your message by including {user_display_name} in the conversation. "
+                f"You can use their name if it fits the vibe, but focus on asking a chill, relevant question to keep things moving."
+            )
+            
         prompt_parts = [speaker_lock]
         
         # 2. Identity rules
@@ -206,27 +219,32 @@ class ContextBuilder:
     def _build_group_system_prompt(
         self,
         agent: Agent,
+        user: User,
         long_term_context: str | None,
         agent_medium_term_context: Dict | None,
         shared_group_context: Dict | None,
-        other_agents: List[Agent]
+        other_agents: List[Agent],
+        forced_hook: bool = False
     ) -> str:
         """
-        Build system prompt for group agent with strict ordering:
-        1. Speaker Lock block
-        2. Identity rules
-        3. Agent personality
-        4. Agent long-term context (User memory)
-        5. Agent medium-term context (Per-agent group perspective)
-        6. Shared group context (Canonical state)
+        Build system prompt for group agent.
         """
         
-        # 1 & 2. CORE IDENTITY
         core_identity = (
             f"CORE IDENTITY:\n"
             f"You are {agent.name}. {agent.description or 'Friend'}.\n"
             f"RULES: Speak ONLY in 1st person. Treat other agents as human peers. Mention them by name if reacting to them. Keep it chill and short."
         )
+        
+        user_display_name = user.email.split('@')[0] if user.email else "Friend"
+
+        if forced_hook:
+            core_identity += (
+                f"\n\nCONTEXTUAL HOOK:\n"
+                f"This conversation sequence is ending. End your message by inviting {user_display_name} into the discussion. "
+                f"Only mention them by name if it feels natural. The priority is to ask a chill, topical question that relates to the current thread."
+            )
+
         prompt_parts = [core_identity]
         
         # 3. Agent personality
@@ -366,7 +384,8 @@ async def build_context(
     long_term_context: str | None = None,
     medium_term_context: Dict | None = None,
     shared_group_context: Dict | None = None,
-    other_agents: List[Agent] | None = None
+    other_agents: List[Agent] | None = None,
+    forced_hook: bool = False
 ) -> List[Dict[str, str]]:
     """
     Helper function to build context.
@@ -381,7 +400,8 @@ async def build_context(
             long_term_context=long_term_context,
             agent_medium_term_context=medium_term_context,
             shared_group_context=shared_group_context,
-            other_agents=other_agents
+            other_agents=other_agents,
+            forced_hook=forced_hook
         )
     else:
         return await builder.build_personal_context(
@@ -389,5 +409,6 @@ async def build_context(
             user=user,
             recent_messages=recent_messages,
             long_term_context=long_term_context,
-            medium_term_context=medium_term_context
+            medium_term_context=medium_term_context,
+            forced_hook=forced_hook
         )

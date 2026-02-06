@@ -115,7 +115,7 @@ class Settings(BaseSettings):
     GROUP_AGENT_RESPONSE_PROBABILITY: float = 0.3  # When user not speaking
     GROUP_TURN_DELAY_MIN: float = 3.0  # seconds
     GROUP_TURN_DELAY_MAX: float = 8.0  # seconds
-    MAX_CONSECUTIVE_AGENT_MESSAGES: int = 3 # Stop agent-to-agent chains after this
+    MAX_CONSECUTIVE_AGENT_MESSAGES: int = 4 # Stop agent-to-agent chains after this
 
 
 # Global settings instance

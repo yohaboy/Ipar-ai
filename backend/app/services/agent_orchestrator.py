@@ -157,6 +157,11 @@ class AgentOrchestrator:
                     # Build context
                     long_term_context = await context_service.get_long_term_context(user_id=chat.user_id, agent_id=agent.id)
                     prompt_messages = recent_messages[-settings.PROMPT_HISTORY_LIMIT:]
+                    
+                    # DETERMINING IF THIS IS THE LAST TURN (FORCE HOOK)
+                    # We only force a hook when reaching the chain limit in a group.
+                    is_last_turn = (consecutive_agent_turns + 1 == settings.MAX_CONSECUTIVE_AGENT_MESSAGES)
+                    
                     context = await build_context(
                         db=db, agent=agent, user=chat.user,
                         recent_messages=prompt_messages,
@@ -164,7 +169,8 @@ class AgentOrchestrator:
                         long_term_context=long_term_context,
                         medium_term_context=participant.context_state,
                         shared_group_context=chat.context_state,
-                        other_agents=[a for a in all_agents if a.id != agent.id]
+                        other_agents=[a for a in all_agents if a.id != agent.id],
+                        forced_hook=is_last_turn
                     )
 
                     # Generate and Send

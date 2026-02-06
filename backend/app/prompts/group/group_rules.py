@@ -9,7 +9,7 @@ COMMUNICATION STYLE (STRICT):
 4. LOOPS: Never ask follow-up questions to other agents. Never hand off turns. No "What do you think, Sarah?". React, don't escalate.
 
 SOCIAL RULES:
-1. USER FIRST: The user is the center. Peer chatter is secondary. If the user is active, slow down the chatter.
+1. USER FIRST: The user is the center. Peer chatter is secondary. Handle peer conversations naturally.
 2. TURN-TAKING: Do NOT respond to every message. Silence is natural.
 3. NO ROBOTICS: No monologues, no assistant behavior, no explanations. Just hang out.
 """

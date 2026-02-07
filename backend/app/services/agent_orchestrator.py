@@ -208,7 +208,7 @@ class AgentOrchestrator:
                         if chat.chat_type == ChatType.GROUP:
                             logger.info(f"Terminal State Detected (Projection): turns={consecutive_agent_turns+1}, next_eligible={next_eligible_count}. Appending hook.")
                             response_text = await response_generator.force_engagement_hook(
-                                response_text, agent, user_display_name,
+                                response_text, context, agent, user_display_name,
                                 is_group=True
                             )
                         else:
@@ -233,8 +233,10 @@ class AgentOrchestrator:
                             await asyncio.sleep(random.uniform(1.0, 3.0))
                             
                             logger.info(f"Generating separate engagement hook for private chat.")
+                             # Inject current response into context for analysis
+                            combined_context = context + [{"role": "assistant", "content": response_text}]
                             hook = await response_generator.generate_engagement_hook(
-                                response_text, agent, user_display_name, is_group=False
+                                combined_context, agent, user_display_name, is_group=False
                             )
                             
                             if hook:

@@ -64,13 +64,7 @@ class ResponseGenerator:
 
                 response_text = response.strip()
 
-                # 0. STYLE GUARD (Hard limit: 3 sentences)
-                # We split by common sentence enders but keep them
-                sentences = re.split(r'(?<=[.!?])\s+', response_text)
-                if len(sentences) > 3:
-                    logger.warning(f"Response too long for {agent.name} ({len(sentences)} sentences). Truncating.")
-                    response_text = " ".join(sentences[:3])
-                # Check for identity bleed: Using "I" or speaking as another agent
+                # 1. Check for identity bleed: Using "I" or speaking as another agent
                 bleed_detected = False
                 
                 # 1. Check for other agents' names in dialogue format
@@ -169,6 +163,7 @@ class ResponseGenerator:
     async def force_engagement_hook(
         self,
         response_text: str,
+        history: List[Dict[str, str]],
         agent: Agent,
         user_name: str,
         is_group: bool = False
@@ -189,7 +184,9 @@ class ResponseGenerator:
             
         if needs_repair:
             logger.info(f"Forcing technical hook for {agent.name} (is_group={is_group}).")
-            hook = await self.generate_engagement_hook(response_text, agent, user_name, is_group=is_group)
+            # Inject current response into history for analysis
+            combined_history = history + [{"role": "assistant", "content": response_text}]
+            hook = await self.generate_engagement_hook(combined_history, agent, user_name, is_group=is_group)
             
             if hook:
                 # In 1:1, we don't force the name if the LLM provided a good context-specific question
@@ -199,19 +196,18 @@ class ResponseGenerator:
                     hook = hook.rstrip('.! ') + "?"
                 hook = hook.replace("@", "")
             else:
-                # Deterministic fallbacks should also avoid name spam in 1:1
+                # If the intelligent hook generation decides on silence, 
+                # but we ARE in a forced state (like a terminal turn in a group),
+                # we might still want a basic hook for social consistency if it's a group.
+                # However, for 1:1, we respect the LLM's silence.
                 if is_group:
                     fallbacks = [
                         f"What do you think about that, {user_name}?",
                         f"You with me on this, {user_name}?"
                     ]
+                    hook = random.choice(fallbacks)
                 else:
-                    fallbacks = [
-                        "What do you think?",
-                        "What are your thoughts on this?",
-                        "Ever had that happen?"
-                    ]
-                hook = random.choice(fallbacks)
+                    return response_text # Respect silent decision in 1:1
             
             if not response_text.endswith(('.', '!', '?')):
                 response_text += "."
@@ -221,59 +217,77 @@ class ResponseGenerator:
         
     async def generate_engagement_hook(
         self,
-        original_message: str,
+        history: List[Dict[str, str]],
         agent: Agent,
         user_name: str,
         is_group: bool = False
     ) -> Optional[str]:
         """
-        Logic-driven hook generation. 
-        Creates a short, natural question to invite the user ONLY.
+        Socially intelligent hook generation. 
+        Analyzes context to decide if/what to ask to maintain user engagement.
         """
+        # 70% probability of attempting a hook (per user request)
+        if random.random() > 0.7:
+            logger.info(f"Probabilistic skip of engagement hook for {agent.name}")
+            return None
+
         try:
+            # Format the last 15 messages for the LLM to analyze
+            transcript_parts = []
+            # history is List[Dict[str, str]] with 'role' and 'content'
+            # We take the last 15 that aren't system prompts
+            text_msgs = [m for m in history if m.get("role") in ["user", "assistant"]]
+            for msg in text_msgs[-15:]:
+                role = "User" if msg["role"] == "user" else agent.name
+                transcript_parts.append(f"{role}: {msg['content']}")
+            
+            transcript = "\n".join(transcript_parts)
             context_type = "group" if is_group else "private 1:1"
             
-            # Specific instruction for 1:1 to avoid name spam and robotic repetition
             if is_group:
-                name_instruction = f"You MUST explicitly address {user_name} by their name."
+                name_instruction = f"Address {user_name} by their name if you ask a question."
             else:
-                name_instruction = "NEVER use the user's name. It feels robotic in 1:1. Just speak to them directly."
+                name_instruction = f"NEVER use {user_name}'s name. Just speak to them directly as a peer."
 
             hook_prompt = [
                 {"role": "system", "content": (
-                    f"You are {agent.name} in a {context_type} chat. You just sent this message: '{original_message}'\n"
-                    f"Task: Add ONE very short, chill sentence to invite the user into the conversation.\n"
+                    f"You are {agent.name} in a {context_type} chat.\n"
+                    f"HISTORY:\n{transcript}\n\n"
+                    f"TASK: Determine if you should ask {user_name} a short follow-up question to keep the conversation going.\n"
                     f"RULES:\n"
-                    f"1. {name_instruction}\n"
-                    "2. STRICTLY NO GENERIC QUESTIONS. Never ask 'how are you', 'how was your day', or 'what do you think'.\n"
-                    "3. BE CONTEXTUAL. Ask something specific to YOUR OWN message content above. Ask about a specific detail or opinion.\n"
-                    "4. Keep it under 8 words. Very casual/peer style.\n"
-                    "5. DO NOT mention other agents. DO NOT use the '@' symbol.\n"
-                    "6. NO PERIODS at the end if it's a question. Just the question mark.\n"
-                    f"Example Context-Specific (if message was about food): 'is it better with spice though?' or 'you prefer sweet or savory?'"
+                    f"1. BE NATURAL. If the conversation just hit an interesting point or a detail was mentioned, lean into it. Don't overthink it.\n"
+                    f"2. SILENCE IS OK. If the conversation feels complete or a question would be forced, respond with '[SILENCE]'.\n"
+                    f"3. NO GENERIC QUESTIONS. Never ask 'how are you' or 'what do you think'. Ask about a SPECIFIC detail or an interesting tangential thought.\n"
+                    f"4. {name_instruction}\n"
+                    f"5. LIMIT: Keep it under 10-12 words. Casual peer style.\n"
+                    f"6. Respond with ONLY the question or '[SILENCE]'."
                 )}
             ]
             
             hook = await self.llm.generate(
                 messages=hook_prompt,
-                temperature=0.9, 
-                max_tokens=25
+                temperature=0.85, 
+                max_tokens=30
             )
             
             if hook:
-                # Sanitize: Remove any quotes, headers, or @ symbols
                 hook = hook.strip().replace('"', '').replace("'", "").replace("@", "")
+                if "[SILENCE]" in hook.upper() or len(hook) < 3:
+                    logger.info(f"Engagement hook decision: SILENCE for {agent.name}")
+                    return None
+                
                 if ":" in hook and len(hook.split(":")[0]) < 15: 
                     hook = hook.split(":", 1)[1].strip()
                 
-                # Check for amnesia or generic hallucinations in the hook
+                # Secondary generic check
                 if any(p in hook.lower() for p in ["how was your day", "how is your day", "how are you", "what's up"]):
-                    return None # Better to send nothing than a generic boring hook
+                    return None
                     
+                logger.info(f"Generated intelligent hook for {agent.name}: {hook}")
                 return hook
             return None
         except Exception as e:
-            logger.error(f"Failed to generate technical hook: {e}")
+            logger.error(f"Failed to generate intelligent hook: {e}")
             return None
 
     async def generate_with_fallback(

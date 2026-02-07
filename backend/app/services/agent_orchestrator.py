@@ -205,12 +205,16 @@ class AgentOrchestrator:
                     )
                     
                     if is_truly_terminal:
-                        logger.info(f"Terminal State Detected (Projection): turns={consecutive_agent_turns+1}, next_eligible={next_eligible_count}. Appending hook.")
-                        response_text = await response_generator.force_engagement_hook(
-                            response_text, agent, user_display_name,
-                            is_group=chat.chat_type == ChatType.GROUP
-                        )
-
+                        if chat.chat_type == ChatType.GROUP:
+                            logger.info(f"Terminal State Detected (Projection): turns={consecutive_agent_turns+1}, next_eligible={next_eligible_count}. Appending hook.")
+                            response_text = await response_generator.force_engagement_hook(
+                                response_text, agent, user_display_name,
+                                is_group=True
+                            )
+                        else:
+                            # Private Chat: Send first message normally, then decide on a second post for engagement
+                            logger.info(f"Private Terminal Turn Detected. Sending first message.")
+                    
                     ai_msg = ChatMessage(
                         chat_id=chat_id, sender_agent_id=agent.id,
                         content=response_text, created_at=datetime.utcnow()
@@ -221,11 +225,33 @@ class AgentOrchestrator:
                     chat.last_message_at = ai_msg.created_at
                     await enhanced_manager.broadcast_to_chat({"type": "message", "data": ai_msg.to_dict()}, chat_id)
                     
+                    # 3. PRIVATE CHAT FOLLOW-UP: Send a separate hook if needed
+                    if is_truly_terminal and chat.chat_type == ChatType.PERSONAL:
+                        # Only follow up if the first message didn't already have a question
+                        if "?" not in response_text:
+                            # Natural delay between posts
+                            await asyncio.sleep(random.uniform(1.0, 3.0))
+                            
+                            logger.info(f"Generating separate engagement hook for private chat.")
+                            hook = await response_generator.generate_engagement_hook(
+                                response_text, agent, user_display_name, is_group=False
+                            )
+                            
+                            if hook:
+                                hook_msg = ChatMessage(
+                                    chat_id=chat_id, sender_agent_id=agent.id,
+                                    content=hook, created_at=datetime.utcnow()
+                                )
+                                db.add(hook_msg)
+                                await db.flush()
+                                await enhanced_manager.broadcast_to_chat({"type": "message", "data": hook_msg.to_dict()}, chat_id)
+                                logger.info(f"Sent second-post hook: {hook}")
+
                     # Update loop state
                     recent_messages.append(ai_msg)
                     current_trigger_msg = ai_msg
                     consecutive_agent_turns += 1
-                    logger.info(f"AI Response sent: turn={consecutive_agent_turns}, agent={agent.name}, chat={chat_id}")
+                    logger.info(f"AI Response cycle complete: turn={consecutive_agent_turns}, agent={agent.name}, chat={chat_id}")
 
                 except openai.RateLimitError:
                     logger.warning(f"Rate limit hit during {agent.name}'s turn. Ending chain.")

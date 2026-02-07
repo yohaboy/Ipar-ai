@@ -178,32 +178,45 @@ class ResponseGenerator:
         Used by Orchestrator for mathematical terminal turns.
         """
         text_lower = response_text.lower()
-        has_name = user_name.lower() in text_lower
+        # In 1:1, a question is enough for engagement. In group, name is needed for clarity.
         has_question = "?" in response_text
+        has_name = user_name.lower() in text_lower
         
-        if not (has_name and has_question):
+        # Logic: Repair if there's no question, or if it's a group and no name mention
+        needs_repair = not has_question
+        if is_group and not has_name:
+            needs_repair = True
+            
+        if needs_repair:
             logger.info(f"Forcing technical hook for {agent.name} (is_group={is_group}).")
             hook = await self.generate_engagement_hook(response_text, agent, user_name, is_group=is_group)
             
             if hook:
-                if user_name.lower() not in hook.lower():
+                # In 1:1, we don't force the name if the LLM provided a good context-specific question
+                if is_group and user_name.lower() not in hook.lower():
                     hook = hook.rstrip('.!? ') + f", {user_name}?"
                 elif "?" not in hook:
                     hook = hook.rstrip('.! ') + "?"
                 hook = hook.replace("@", "")
             else:
-                fallbacks = [
-                    f"What do you think about that, {user_name}?",
-                    f"What are your thoughts on this, {user_name}?",
-                    f"You with me on this, {user_name}?"
-                ]
+                # Deterministic fallbacks should also avoid name spam in 1:1
+                if is_group:
+                    fallbacks = [
+                        f"What do you think about that, {user_name}?",
+                        f"You with me on this, {user_name}?"
+                    ]
+                else:
+                    fallbacks = [
+                        "What do you think?",
+                        "What are your thoughts on this?",
+                        "Ever had that happen?"
+                    ]
                 hook = random.choice(fallbacks)
             
             if not response_text.endswith(('.', '!', '?')):
                 response_text += "."
             response_text += " " + hook
             
-        # Final safety scrub
         return response_text.replace("@", "")
         
     async def generate_engagement_hook(
@@ -219,14 +232,25 @@ class ResponseGenerator:
         """
         try:
             context_type = "group" if is_group else "private 1:1"
+            
+            # Specific instruction for 1:1 to avoid name spam and robotic repetition
+            if is_group:
+                name_instruction = f"You MUST explicitly address {user_name} by their name."
+            else:
+                name_instruction = "NEVER use the user's name. It feels robotic in 1:1. Just speak to them directly."
+
             hook_prompt = [
                 {"role": "system", "content": (
                     f"You are {agent.name} in a {context_type} chat. You just sent this message: '{original_message}'\n"
-                    f"Task: Add ONE very short, chill sentence to invite {user_name} into the conversation. "
-                    f"You MUST explicitly address {user_name} by their name. DO NOT use the '@' symbol. "
-                    "Keep it under 10 words. Use lowercase/casual style. Ask a question or ask their opinion. "
-                    f"DO NOT mention any other names or agents. This is a {context_type} conversation. Focus ONLY on {user_name}.\n"
-                    f"Example: 'what do you think about that, {user_name}?' or 'you ever seen this, {user_name}?'"
+                    f"Task: Add ONE very short, chill sentence to invite the user into the conversation.\n"
+                    f"RULES:\n"
+                    f"1. {name_instruction}\n"
+                    "2. STRICTLY NO GENERIC QUESTIONS. Never ask 'how are you', 'how was your day', or 'what do you think'.\n"
+                    "3. BE CONTEXTUAL. Ask something specific to YOUR OWN message content above. Ask about a specific detail or opinion.\n"
+                    "4. Keep it under 8 words. Very casual/peer style.\n"
+                    "5. DO NOT mention other agents. DO NOT use the '@' symbol.\n"
+                    "6. NO PERIODS at the end if it's a question. Just the question mark.\n"
+                    f"Example Context-Specific (if message was about food): 'is it better with spice though?' or 'you prefer sweet or savory?'"
                 )}
             ]
             
@@ -241,6 +265,11 @@ class ResponseGenerator:
                 hook = hook.strip().replace('"', '').replace("'", "").replace("@", "")
                 if ":" in hook and len(hook.split(":")[0]) < 15: 
                     hook = hook.split(":", 1)[1].strip()
+                
+                # Check for amnesia or generic hallucinations in the hook
+                if any(p in hook.lower() for p in ["how was your day", "how is your day", "how are you", "what's up"]):
+                    return None # Better to send nothing than a generic boring hook
+                    
                 return hook
             return None
         except Exception as e:

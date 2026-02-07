@@ -158,8 +158,9 @@ class ContextBuilder:
         if forced_hook:
             speaker_lock += (
                 f"\n\nMANDATORY CONVERSATIONAL HOOK:\n"
-                f"This turn is the final message before the conversation pauses. You MUST end your message by explicitly inviting {user_display_name} into the conversation. "
-                f"Ask a chill, topical, and open-ended question that relates to the current thread to keep {user_display_name} involved. Do not end without a clear hand-off."
+                f"You MUST end your message by inviting {user_display_name} into the conversation. "
+                "Ask a chill, topical, and context-specific question. "
+                "CRITICAL: NEVER use their name. NEVER ask generic questions like 'how was your day'. Focus ONLY on the immediate topic."
             )
             
         prompt_parts = [speaker_lock]
@@ -209,6 +210,7 @@ class ContextBuilder:
             "COMMUNICATION STYLE:\n"
             "- FEELING: Friendly, chill, relaxed. Use 'yeah', 'lol', 'kinda'.\n"
             "- LENGTH: ULTRA-SHORT. 1-2 sentences preferred. 3 sentences MAX.\n"
+            "- NAME USAGE: NEVER use the user's name. It feels robotic in 1:1 contexts. Just talk to them.\n"
             "- NO ASSISTANT: Never explain yourself. Never apologize. Never act like a bot."
         )
         

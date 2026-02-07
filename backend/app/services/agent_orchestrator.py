@@ -1,4 +1,5 @@
 from typing import List, Dict, Optional
+import openai
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
@@ -130,11 +131,13 @@ class AgentOrchestrator:
 
             while consecutive_agent_turns < settings.MAX_CONSECUTIVE_AGENT_MESSAGES:
                 # 1. Determine who should speak NEXT based on the current trigger (User or AI message)
-                agents_to_respond = await self._determine_responders(
+                # Now returns both the responders list and the total number of interested agents
+                agents_to_respond, eligible_count = await self._determine_responders(
                     chat=chat,
                     online_participants=online_participants,
                     recent_messages=recent_messages,
-                    triggering_message=current_trigger_msg
+                    triggering_message=current_trigger_msg,
+                    turn_index=consecutive_agent_turns
                 )
 
                 if not agents_to_respond:
@@ -159,8 +162,20 @@ class AgentOrchestrator:
                     prompt_messages = recent_messages[-settings.PROMPT_HISTORY_LIMIT:]
                     
                     # DETERMINING IF THIS IS THE LAST TURN (FORCE HOOK)
-                    # We only force a hook when reaching the chain limit in a group.
-                    is_last_turn = (consecutive_agent_turns + 1 == settings.MAX_CONSECUTIVE_AGENT_MESSAGES)
+                    # We force a hook if:
+                    # 1. We reached the hard chain limit
+                    # 2. Or this is an AI-to-AI chain that seems to be ending (only one interested agent left)
+                    # 3. Or it's a personal chat (every response should keep the user engaged)
+                    is_last_turn = (
+                        (consecutive_agent_turns + 1 >= settings.MAX_CONSECUTIVE_AGENT_MESSAGES) or
+                        (chat.chat_type == ChatType.PERSONAL) or
+                        (eligible_count == 1 and consecutive_agent_turns >= 0)
+                    )
+                    
+                    if is_last_turn:
+                        logger.info(f"Mathematical Hook Triggered: turns={consecutive_agent_turns+1}/{settings.MAX_CONSECUTIVE_AGENT_MESSAGES}, eligible={eligible_count}")
+                    
+                    user_display_name = chat.user.email.split('@')[0] if chat.user.email else "User"
                     
                     context = await build_context(
                         db=db, agent=agent, user=chat.user,
@@ -173,8 +188,13 @@ class AgentOrchestrator:
                         forced_hook=is_last_turn
                     )
 
-                    # Generate and Send
-                    response_text = await generate_agent_response(context, agent)
+                    # Generate and Send (with technical hook guard)
+                    response_text = await generate_agent_response(
+                        context, 
+                        agent, 
+                        user_name=user_display_name,
+                        forced_hook=is_last_turn
+                    )
                     if not response_text:
                         # If this agent failed, we don't count it as a turn and we stop the chain for safety
                         break
@@ -214,13 +234,18 @@ class AgentOrchestrator:
         chat: Chat,
         online_participants: List[ChatParticipant],
         recent_messages: List[ChatMessage],
-        triggering_message: Optional[ChatMessage]
-    ) -> List[tuple[ChatParticipant, Agent]]:
+        triggering_message: Optional[ChatMessage],
+        turn_index: int = 0
+    ) -> tuple[List[tuple[ChatParticipant, Agent]], int]:
         """
         Calculates Speak Scores and selects agents based on social dynamics and session history.
+        Returns (list of responders, total_eligible_count)
         """
         if chat.chat_type == ChatType.PERSONAL:
-            return [(online_participants[0], online_participants[0].agent)]
+            # Speak only if the last message was from the user
+            if triggering_message and triggering_message.sender_user_id:
+                return [(online_participants[0], online_participants[0].agent)], 1
+            return [], 0
 
         # Group chat logic
         eligibility_list = []
@@ -259,7 +284,8 @@ class AgentOrchestrator:
                 triggering_message=triggering_message,
                 chat_context=chat.context_state,
                 participant_context=participant.context_state,
-                recent_messages=recent_messages
+                recent_messages=recent_messages,
+                turn_index=turn_index
             )
             
             eligibility_list.append((score, participant, agent))
@@ -278,11 +304,12 @@ class AgentOrchestrator:
         max_responders = 2 if is_group_directed else 1
 
         responders = []
+        eligible_count = 0
         for score, p, a in eligibility_list:
             if score >= 0.4: # Restored threshold to ensure responsiveness
-                responders.append((p, a))
-            if len(responders) >= max_responders:
-                break
+                eligible_count += 1
+                if len(responders) < max_responders:
+                    responders.append((p, a))
         
         # Fail-safe: Always ensure a response to direct address or User messages
         if triggering_message and not responders and eligibility_list:
@@ -291,8 +318,9 @@ class AgentOrchestrator:
                 best_score, best_p, best_a = eligibility_list[0]
                 logger.info(f"Failsafe triggered: {best_a.name} responding to {'direct mention' if is_directly_addressed else 'user'}")
                 responders.append((best_p, best_a))
+                eligible_count = max(eligible_count, 1)
                 
-        return responders
+        return responders, eligible_count
 
     async def _calculate_speak_score(
         self,
@@ -300,7 +328,8 @@ class AgentOrchestrator:
         triggering_message: Optional[ChatMessage],
         chat_context: Optional[Dict],
         participant_context: Optional[Dict],
-        recent_messages: List[ChatMessage]
+        recent_messages: List[ChatMessage],
+        turn_index: int = 0
     ) -> float:
         """
         Calculates a 'Speak Score' (0.0 to 1.0) based on social relevance.
@@ -340,7 +369,7 @@ class AgentOrchestrator:
         # 5. Topic Relevance (+0.1)
         if chat_context and "active_topics" in chat_context:
             for topic in chat_context["active_topics"]:
-                if agent.name in topic.get("contributors", []):
+                if isinstance(topic, dict) and agent.name in topic.get("contributors", []):
                     score += 0.1
                     break
 
@@ -348,12 +377,17 @@ class AgentOrchestrator:
         if not any(m.sender_agent_id == agent.id for m in recent_messages[-4:]):
             score += 0.05
 
-        # 7. SCALE AND DAMPENING
+        # 7. MOMENTUM DECAY (Mathematical winding down)
+        # Every turn in a chain reduces interest naturally for people not addressed
+        if turn_index > 0 and not is_direct_address:
+            score -= (turn_index * 0.05)
+
+        # 8. SCALE AND DAMPENING
         # If directly addressed, ensure a high score floor for certainty
         if is_direct_address and is_question:
             score = max(score, 0.7)
 
-        return min(score, 1.0)
+        return max(0.0, min(score, 1.0))
 
 
 # Global singleton

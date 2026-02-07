@@ -157,10 +157,9 @@ class ContextBuilder:
 
         if forced_hook:
             speaker_lock += (
-                f"\n\nCONVERSATIONAL HOOK:\n"
-                f"This turn marks a potential pause. If it feels natural based on the current context, "
-                f"end your message by including {user_display_name} in the conversation. "
-                f"You can use their name if it fits the vibe, but focus on asking a chill, relevant question to keep things moving."
+                f"\n\nMANDATORY CONVERSATIONAL HOOK:\n"
+                f"This turn is the final message before the conversation pauses. You MUST end your message by explicitly inviting {user_display_name} into the conversation. "
+                f"Ask a chill, topical, and open-ended question that relates to the current thread to keep {user_display_name} involved. Do not end without a clear hand-off."
             )
             
         prompt_parts = [speaker_lock]
@@ -240,9 +239,9 @@ class ContextBuilder:
 
         if forced_hook:
             core_identity += (
-                f"\n\nCONTEXTUAL HOOK:\n"
-                f"This conversation sequence is ending. End your message by inviting {user_display_name} into the discussion. "
-                f"Only mention them by name if it feels natural. The priority is to ask a chill, topical question that relates to the current thread."
+                f"\n\nMANDATORY CONVERSATIONAL HOOK:\n"
+                f"This conversation sequence is ending. You MUST end your message by explicitly inviting {user_display_name} into the discussion. "
+                f"The priority is to ask a chill, topical, and engaging question that relates to the current thread so {user_display_name} feels involved. Do not end with a closed statement."
             )
 
         prompt_parts = [core_identity]
@@ -300,7 +299,10 @@ class ContextBuilder:
         parts = []
         if topics := context.get("active_topics"):
             for t in topics:
-                parts.append(f"* Topic '{t.get('name')}': {', '.join(t.get('key_facts', []))}. Pending: {', '.join(t.get('unresolved_questions', []))}")
+                if isinstance(t, dict):
+                    parts.append(f"* Topic '{t.get('name')}': {', '.join(t.get('key_facts', []))}. Pending: {', '.join(t.get('unresolved_questions', []))}")
+                else:
+                    parts.append(f"* Topic: {t}")
         elif topic := context.get("current_topic"):
             parts.append(f"Topic: {topic}")
             

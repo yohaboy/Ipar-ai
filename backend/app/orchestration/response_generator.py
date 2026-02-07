@@ -1,6 +1,6 @@
 """Response generator - generates AI responses using LLM providers."""
 import re
-from typing import List, Dict
+from typing import List, Dict, Optional
 from app.providers import get_llm_provider
 from app.providers.base import BaseLLMProvider
 from app.models.agent import Agent
@@ -29,12 +29,14 @@ class ResponseGenerator:
         self,
         context: List[Dict[str, str]],
         agent: Agent,
+        user_name: str = "User",
         temperature: float | None = None,
         max_tokens: int | None = None,
-        is_retry_with_lock: bool = False
+        is_retry_with_lock: bool = False,
+        forced_hook: bool = False
     ) -> str:
         """
-        Generate AI response with Speaker Lock validation.
+        Generate AI response with Speaker Lock validation and optional Engagement Hook.
         """
         temperature = temperature or settings.AI_TEMPERATURE
         max_tokens = max_tokens or settings.AI_MAX_TOKENS
@@ -150,6 +152,22 @@ class ResponseGenerator:
                         return await self.generate_response(reinforced_context, agent, temperature, max_tokens, is_retry_with_lock=True)
 
                 logger.info(f"Generated response for {agent.name}: {len(response_text)} chars")
+                
+                # 4. TECHNICAL HOOK GUARD
+                if forced_hook:
+                    # Logic: If it doesn't already end with a question or mention the user, generate a hook
+                    has_question = "?" in response_text
+                    mentions_user = user_name.lower() in response_text.lower()
+                    
+                    if not (has_question or (mentions_user and len(sentences) > 0)):
+                        logger.info(f"Technical Hook Guard triggered for {agent.name}. Adding hook.")
+                        hook = await self.generate_engagement_hook(response_text, agent, user_name)
+                        if hook:
+                            # Join gracefully
+                            if not response_text.endswith(('.', '!', '?')):
+                                response_text += "."
+                            response_text += " " + hook
+
                 return response_text
                 
             except Exception as e:
@@ -158,11 +176,43 @@ class ResponseGenerator:
                 if attempt < settings.AGENT_MAX_RETRIES - 1:
                     continue
         
-        # All retries failed
-        error_msg = f"Failed to generate response after {settings.AGENT_MAX_RETRIES} attempts"
-        logger.error(f"{error_msg}: {last_error}")
-        raise Exception(f"{error_msg}: {str(last_error)}")
-    
+    async def generate_engagement_hook(
+        self,
+        original_message: str,
+        agent: Agent,
+        user_name: str
+    ) -> Optional[str]:
+        """
+        Logic-driven hook generation. 
+        Creates a short, natural question or comment to invite the user.
+        """
+        try:
+            hook_prompt = [
+                {"role": "system", "content": (
+                    f"You are {agent.name}. You just sent this message: '{original_message}'\n"
+                    f"Task: Add ONE very short, chill sentence to invite {user_name} into the conversation. "
+                    "Keep it under 10 words. Use lowercase/casual style. Ask a question or ask their opinion.\n"
+                    "Example: 'what do you think about that, @name?' or 'you ever seen this, @name?'"
+                )}
+            ]
+            
+            hook = await self.llm.generate(
+                messages=hook_prompt,
+                temperature=0.9, # Higher temp for natural variety
+                max_tokens=25
+            )
+            
+            if hook:
+                # Sanitize: Remove any quotes or agent headers the LLM might hallucinate
+                hook = hook.strip().replace('"', '').replace("'", "")
+                if ":" in hook and len(hook.split(":")[0]) < 15: # Strip hallucinations like "Agent: ..."
+                    hook = hook.split(":", 1)[1].strip()
+                return hook
+            return None
+        except Exception as e:
+            logger.error(f"Failed to generate technical hook: {e}")
+            return None
+
     async def generate_with_fallback(
         self,
         context: List[Dict[str, str]],
@@ -228,20 +278,28 @@ response_generator = ResponseGenerator()
 async def generate_agent_response(
     context: List[Dict[str, str]],
     agent: Agent,
-    use_fallback: bool = True
+    user_name: str = "User",
+    use_fallback: bool = True,
+    forced_hook: bool = False
 ) -> str:
     """
     Helper function to generate agent response.
-    
-    Args:
-        context: Message context
-        agent: Agent model
-        use_fallback: Whether to use fallback on failure
-        
-    Returns:
-        Generated response
     """
     if use_fallback:
-        return await response_generator.generate_with_fallback(context, agent)
+        try:
+            return await response_generator.generate_response(
+                context=context, 
+                agent=agent, 
+                user_name=user_name,
+                forced_hook=forced_hook
+            )
+        except Exception as e:
+            logger.error(f"Generation failed, using fallback: {e}")
+            return "Hey! Sorry, I'm having trouble responding right now. Give me a sec?"
     else:
-        return await response_generator.generate_response(context, agent)
+        return await response_generator.generate_response(
+            context=context, 
+            agent=agent, 
+            user_name=user_name,
+            forced_hook=forced_hook
+        )

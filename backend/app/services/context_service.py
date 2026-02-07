@@ -64,13 +64,13 @@ class ContextService:
                 # Reduced analysis window (25 messages is usually enough for state)
                 history = "\n".join([f"[{'U' if m.sender_user_id else 'A'} at {m.created_at.strftime('%H:%M')}]: {m.content}" for m in recent_messages[-25:]])
                 
-                analysis_prompt = f"Update SHARED STATE. JSON only.\nState: {json.dumps(chat.context_state or {})}\nHistory:\n{history}\nFields: active_topics (name, key_facts, contributors, unresolved_questions), group_tone, active_threads."
+                analysis_prompt = f"Update SHARED STATE. JSON only.\nState: {json.dumps(chat.context_state or {})}\nHistory:\n{history}\nFields: active_topics (list of objects with: name, key_facts, contributors, unresolved_questions), group_tone, active_threads."
 
                 current_model = model_manager.get_current_model()
                 response = await self.client.chat.completions.create(
                     model=current_model,
                     messages=[
-                        {"role": "system", "content": "You are a group conversation architect. Return only valid JSON. Ensure 'active_topics' reflects human-like memory of recent discussions. Do NOT drop topics unless they are genuinely finished."},
+                        {"role": "system", "content": "You are a group conversation architect. Return only valid JSON. Ensure 'active_topics' is ALWAYS a list of objects, never a list of strings. Each object must have 'name', 'key_facts', 'contributors', and 'unresolved_questions' fields. Do NOT drop topics unless they are genuinely finished."},
                         {"role": "user", "content": analysis_prompt}
                     ],
                     temperature=0.2

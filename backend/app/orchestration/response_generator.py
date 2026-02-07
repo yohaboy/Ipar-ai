@@ -170,7 +170,8 @@ class ResponseGenerator:
         self,
         response_text: str,
         agent: Agent,
-        user_name: str
+        user_name: str,
+        is_group: bool = False
     ) -> str:
         """
         Programmatically ensures a response ends with a user-focused hook.
@@ -181,8 +182,8 @@ class ResponseGenerator:
         has_question = "?" in response_text
         
         if not (has_name and has_question):
-            logger.info(f"Forcing technical hook for {agent.name}.")
-            hook = await self.generate_engagement_hook(response_text, agent, user_name)
+            logger.info(f"Forcing technical hook for {agent.name} (is_group={is_group}).")
+            hook = await self.generate_engagement_hook(response_text, agent, user_name, is_group=is_group)
             
             if hook:
                 if user_name.lower() not in hook.lower():
@@ -209,20 +210,22 @@ class ResponseGenerator:
         self,
         original_message: str,
         agent: Agent,
-        user_name: str
+        user_name: str,
+        is_group: bool = False
     ) -> Optional[str]:
         """
         Logic-driven hook generation. 
         Creates a short, natural question to invite the user ONLY.
         """
         try:
+            context_type = "group" if is_group else "private 1:1"
             hook_prompt = [
                 {"role": "system", "content": (
-                    f"You are {agent.name}. You just sent this message: '{original_message}'\n"
-                    f"Task: Add ONE very short, chill sentence to invite target user {user_name} into the conversation. "
+                    f"You are {agent.name} in a {context_type} chat. You just sent this message: '{original_message}'\n"
+                    f"Task: Add ONE very short, chill sentence to invite {user_name} into the conversation. "
                     f"You MUST explicitly address {user_name} by their name. DO NOT use the '@' symbol. "
                     "Keep it under 10 words. Use lowercase/casual style. Ask a question or ask their opinion. "
-                    f"DO NOT mention any other names or agents. Focus ONLY on {user_name}.\n"
+                    f"DO NOT mention any other names or agents. This is a {context_type} conversation. Focus ONLY on {user_name}.\n"
                     f"Example: 'what do you think about that, {user_name}?' or 'you ever seen this, {user_name}?'"
                 )}
             ]

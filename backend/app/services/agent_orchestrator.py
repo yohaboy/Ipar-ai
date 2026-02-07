@@ -207,7 +207,8 @@ class AgentOrchestrator:
                     if is_truly_terminal:
                         logger.info(f"Terminal State Detected (Projection): turns={consecutive_agent_turns+1}, next_eligible={next_eligible_count}. Appending hook.")
                         response_text = await response_generator.force_engagement_hook(
-                            response_text, agent, user_display_name
+                            response_text, agent, user_display_name,
+                            is_group=chat.chat_type == ChatType.GROUP
                         )
 
                     ai_msg = ChatMessage(

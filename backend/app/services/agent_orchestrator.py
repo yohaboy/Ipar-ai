@@ -160,23 +160,8 @@ class AgentOrchestrator:
                     # Build context
                     long_term_context = await context_service.get_long_term_context(user_id=chat.user_id, agent_id=agent.id)
                     prompt_messages = recent_messages[-settings.PROMPT_HISTORY_LIMIT:]
-                    
-                    # DETERMINING IF THIS IS THE LAST TURN (FORCE HOOK)
-                    # We force a hook if:
-                    # 1. We reached the hard chain limit
-                    # 2. Or this is an AI-to-AI chain that seems to be ending (only one interested agent left)
-                    # 3. Or it's a personal chat (every response should keep the user engaged)
-                    is_last_turn = (
-                        (consecutive_agent_turns + 1 >= settings.MAX_CONSECUTIVE_AGENT_MESSAGES) or
-                        (chat.chat_type == ChatType.PERSONAL) or
-                        (eligible_count == 1 and consecutive_agent_turns >= 0)
-                    )
-                    
-                    if is_last_turn:
-                        logger.info(f"Mathematical Hook Triggered: turns={consecutive_agent_turns+1}/{settings.MAX_CONSECUTIVE_AGENT_MESSAGES}, eligible={eligible_count}")
-                    
                     user_display_name = chat.user.email.split('@')[0] if chat.user.email else "User"
-                    
+
                     context = await build_context(
                         db=db, agent=agent, user=chat.user,
                         recent_messages=prompt_messages,
@@ -185,19 +170,45 @@ class AgentOrchestrator:
                         medium_term_context=participant.context_state,
                         shared_group_context=chat.context_state,
                         other_agents=[a for a in all_agents if a.id != agent.id],
-                        forced_hook=is_last_turn
+                        forced_hook=False
                     )
 
-                    # Generate and Send (with technical hook guard)
+                    # 1. Generate core response
+                    # We generate WITHOUT the hook prompt first to avoid repetitive "every sentence" hooks
                     response_text = await generate_agent_response(
-                        context, 
-                        agent, 
-                        user_name=user_display_name,
-                        forced_hook=is_last_turn
+                         context, 
+                         agent, 
+                         user_name=user_display_name,
+                         forced_hook=False
                     )
+                    
                     if not response_text:
-                        # If this agent failed, we don't count it as a turn and we stop the chain for safety
                         break
+
+                    # 2. MATHEMATICAL PROJECTION: Is this actually the end of the chain?
+                    # We check if ANY other agents will want to respond to what was just generated.
+                    from app.orchestration.response_generator import response_generator
+                    
+                    projection_msg = ChatMessage(content=response_text, sender_agent_id=agent.id)
+                    _, next_eligible_count = await self._determine_responders(
+                        chat=chat,
+                        online_participants=online_participants,
+                        recent_messages=recent_messages + [projection_msg],
+                        triggering_message=projection_msg,
+                        turn_index=consecutive_agent_turns + 1
+                    )
+                    
+                    is_truly_terminal = (
+                        (consecutive_agent_turns + 1 >= settings.MAX_CONSECUTIVE_AGENT_MESSAGES) or 
+                        (next_eligible_count == 0) or
+                        (chat.chat_type == ChatType.PERSONAL)
+                    )
+                    
+                    if is_truly_terminal:
+                        logger.info(f"Terminal State Detected (Projection): turns={consecutive_agent_turns+1}, next_eligible={next_eligible_count}. Appending hook.")
+                        response_text = await response_generator.force_engagement_hook(
+                            response_text, agent, user_display_name
+                        )
 
                     ai_msg = ChatMessage(
                         chat_id=chat_id, sender_agent_id=agent.id,

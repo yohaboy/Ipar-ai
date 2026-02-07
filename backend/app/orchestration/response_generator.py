@@ -1,5 +1,7 @@
 """Response generator - generates AI responses using LLM providers."""
 import re
+import random
+import asyncio
 from typing import List, Dict, Optional
 from app.providers import get_llm_provider
 from app.providers.base import BaseLLMProvider
@@ -153,21 +155,9 @@ class ResponseGenerator:
 
                 logger.info(f"Generated response for {agent.name}: {len(response_text)} chars")
                 
-                # 4. TECHNICAL HOOK GUARD
-                if forced_hook:
-                    # Logic: If it doesn't already end with a question or mention the user, generate a hook
-                    has_question = "?" in response_text
-                    mentions_user = user_name.lower() in response_text.lower()
-                    
-                    if not (has_question or (mentions_user and len(sentences) > 0)):
-                        logger.info(f"Technical Hook Guard triggered for {agent.name}. Adding hook.")
-                        hook = await self.generate_engagement_hook(response_text, agent, user_name)
-                        if hook:
-                            # Join gracefully
-                            if not response_text.endswith(('.', '!', '?')):
-                                response_text += "."
-                            response_text += " " + hook
-
+                # Ensure no @ symbols in the final output
+                response_text = response_text.replace("@", "")
+                
                 return response_text
                 
             except Exception as e:
@@ -175,6 +165,45 @@ class ResponseGenerator:
                 logger.warning(f"Generation attempt {attempt + 1} failed: {e}")
                 if attempt < settings.AGENT_MAX_RETRIES - 1:
                     continue
+
+    async def force_engagement_hook(
+        self,
+        response_text: str,
+        agent: Agent,
+        user_name: str
+    ) -> str:
+        """
+        Programmatically ensures a response ends with a user-focused hook.
+        Used by Orchestrator for mathematical terminal turns.
+        """
+        text_lower = response_text.lower()
+        has_name = user_name.lower() in text_lower
+        has_question = "?" in response_text
+        
+        if not (has_name and has_question):
+            logger.info(f"Forcing technical hook for {agent.name}.")
+            hook = await self.generate_engagement_hook(response_text, agent, user_name)
+            
+            if hook:
+                if user_name.lower() not in hook.lower():
+                    hook = hook.rstrip('.!? ') + f", {user_name}?"
+                elif "?" not in hook:
+                    hook = hook.rstrip('.! ') + "?"
+                hook = hook.replace("@", "")
+            else:
+                fallbacks = [
+                    f"What do you think about that, {user_name}?",
+                    f"What are your thoughts on this, {user_name}?",
+                    f"You with me on this, {user_name}?"
+                ]
+                hook = random.choice(fallbacks)
+            
+            if not response_text.endswith(('.', '!', '?')):
+                response_text += "."
+            response_text += " " + hook
+            
+        # Final safety scrub
+        return response_text.replace("@", "")
         
     async def generate_engagement_hook(
         self,
@@ -184,28 +213,30 @@ class ResponseGenerator:
     ) -> Optional[str]:
         """
         Logic-driven hook generation. 
-        Creates a short, natural question or comment to invite the user.
+        Creates a short, natural question to invite the user ONLY.
         """
         try:
             hook_prompt = [
                 {"role": "system", "content": (
                     f"You are {agent.name}. You just sent this message: '{original_message}'\n"
-                    f"Task: Add ONE very short, chill sentence to invite {user_name} into the conversation. "
-                    "Keep it under 10 words. Use lowercase/casual style. Ask a question or ask their opinion.\n"
-                    "Example: 'what do you think about that, @name?' or 'you ever seen this, @name?'"
+                    f"Task: Add ONE very short, chill sentence to invite target user {user_name} into the conversation. "
+                    f"You MUST explicitly address {user_name} by their name. DO NOT use the '@' symbol. "
+                    "Keep it under 10 words. Use lowercase/casual style. Ask a question or ask their opinion. "
+                    f"DO NOT mention any other names or agents. Focus ONLY on {user_name}.\n"
+                    f"Example: 'what do you think about that, {user_name}?' or 'you ever seen this, {user_name}?'"
                 )}
             ]
             
             hook = await self.llm.generate(
                 messages=hook_prompt,
-                temperature=0.9, # Higher temp for natural variety
+                temperature=0.9, 
                 max_tokens=25
             )
             
             if hook:
-                # Sanitize: Remove any quotes or agent headers the LLM might hallucinate
-                hook = hook.strip().replace('"', '').replace("'", "")
-                if ":" in hook and len(hook.split(":")[0]) < 15: # Strip hallucinations like "Agent: ..."
+                # Sanitize: Remove any quotes, headers, or @ symbols
+                hook = hook.strip().replace('"', '').replace("'", "").replace("@", "")
+                if ":" in hook and len(hook.split(":")[0]) < 15: 
                     hook = hook.split(":", 1)[1].strip()
                 return hook
             return None

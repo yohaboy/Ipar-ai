@@ -240,8 +240,9 @@ class ContextBuilder:
         if forced_hook:
             core_identity += (
                 f"\n\nMANDATORY CONVERSATIONAL HOOK:\n"
-                f"This conversation sequence is ending. You MUST end your message by explicitly inviting {user_display_name} into the discussion. "
-                f"The priority is to ask a chill, topical, and engaging question that relates to the current thread so {user_display_name} feels involved. Do not end with a closed statement."
+                f"This is the final message in this sequence. You MUST end your message by explicitly inviting {user_display_name} into the discussion by name. "
+                f"Ask a chill, topical question (e.g., 'What do you think, {user_display_name}?' or 'You ever seen this, {user_display_name}?') specifically for {user_display_name}. "
+                f"You MUST include the name '{user_display_name}' in this final sentence. DO NOT use the '@' symbol. DO NOT address other agents in this final hook sentence. Do not end with a closed statement."
             )
 
         prompt_parts = [core_identity]

@@ -1,43 +1,134 @@
-"""Chat message schemas."""
+"""
+Chat-related Pydantic schemas.
+Consolidated from multiple repetitive schema files.
+"""
 from datetime import datetime
-from pydantic import BaseModel, Field
-from typing import List, Optional
+from typing import Optional, List, Dict, Any
+from pydantic import BaseModel, Field, ConfigDict
+from enum import Enum
 
 
-class MessageCreate(BaseModel):
-    """Message creation request schema."""
-    content: str = Field(..., min_length=1, max_length=2000)
-    parent_id: Optional[int] = None
+# ============= Shared Enums =============
+
+class MessageStatus(str, Enum):
+    """Message delivery status."""
+    SENT = "sent"
+    DELIVERED = "delivered"
+    READ = "read"
 
 
-class MessageResponse(BaseModel):
-    """Message response schema."""
+# ============= Agent Schemas =============
+
+class AgentBase(BaseModel):
+    """Base agent schema."""
+    name: str = Field(..., min_length=1, max_length=100)
+    gender: str
+    age: int
+    description: Optional[str] = None
+    personality_archetype: str = "balanced"
+    is_personal_agent: bool = True
+    is_group_agent: bool = False
+    is_online: bool = True
+    last_seen: Optional[datetime] = None
+
+
+class AgentResponse(AgentBase):
+    """Schema for agent response."""
     id: int
-    sender: str
-    content: str
-    timestamp: datetime
-    parent_id: Optional[int] = None
+    traits: Optional[Dict[str, float]] = None
     
-    model_config = {"from_attributes": True}
+    model_config = ConfigDict(from_attributes=True)
 
+
+# ============= Chat Schemas =============
 
 class ChatResponse(BaseModel):
-    """Chat response with AI message."""
-    user_message: MessageResponse
-    ai_message: MessageResponse
-
-
-class ChatHistoryResponse(BaseModel):
-    """Chat history response with pagination."""
-    messages: List[MessageResponse]
-    total: int
-    page: int
-    page_size: int
-
-
-class ThreadResponse(BaseModel):
-    """Response for a specific message thread."""
-    root_message: MessageResponse
-    replies: List[MessageResponse]
+    """Basic chat list response."""
+    id: int
+    chat_type: str
+    title: Optional[str] = None
+    is_active: bool
+    last_message_at: datetime
     
-    model_config = {"from_attributes": True}
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ChatParticipantResponse(BaseModel):
+    """Simplified participant response."""
+    id: int
+    chat_id: int
+    agent_id: int
+    agent_name: str
+    agent_gender: str
+    is_online: bool
+    last_seen: Optional[datetime] = None
+    
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ChatDetailResponse(ChatResponse):
+    """Detailed chat response with full participant info."""
+    participants: List[ChatParticipantResponse]
+    unread_count: int = 0
+    
+    model_config = ConfigDict(from_attributes=True)
+
+
+class GroupChatCreate(BaseModel):
+    """Request to create a group chat."""
+    agent_ids: List[int]
+    title: str = Field(..., min_length=1, max_length=100)
+
+
+# ============= Message Schemas =============
+
+class ChatMessageCreate(BaseModel):
+    """Request to send a message."""
+    content: str = Field(..., min_length=1)
+
+
+class ChatMessageResponse(BaseModel):
+    """Response for a message."""
+    id: int
+    chat_id: int
+    sender_user_id: Optional[int] = None
+    sender_agent_id: Optional[int] = None
+    content: str
+    created_at: datetime
+    is_read: bool = False
+    
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ChatMessageListResponse(BaseModel):
+    """Paginated message list."""
+    messages: List[ChatMessageResponse]
+    total: int
+    has_more: bool
+    
+    model_config = ConfigDict(from_attributes=True)
+
+
+# ============= WebSocket / Real-time Schemas =============
+
+class WebSocketMessage(BaseModel):
+    """WebSocket message format."""
+    type: str  # "message", "typing", "presence", "receipt", "error"
+    data: dict
+
+
+class WebSocketAction(BaseModel):
+    """WebSocket action from client."""
+    action: str  # "subscribe", "unsubscribe", "typing", "mark_read", "heartbeat"
+    chat_id: Optional[int] = None
+    is_typing: Optional[bool] = None
+    message_ids: Optional[List[int]] = None
+
+
+class TypingIndicator(BaseModel):
+    """Typing indicator event."""
+    chat_id: int
+    user_id: Optional[int] = None
+    agent_id: Optional[int] = None
+    sender_name: str
+    is_typing: bool

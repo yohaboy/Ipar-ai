@@ -12,7 +12,7 @@ from app.models.agent import Agent
 from app.models.chat import Chat, ChatType
 from app.models.chat_participant import ChatParticipant
 from app.models.chat_message import ChatMessage
-from app.schemas.chat_schemas import (
+from app.schemas.chat import (
     ChatResponse,
     ChatDetailResponse,
     ChatParticipantResponse,

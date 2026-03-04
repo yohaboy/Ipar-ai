@@ -8,7 +8,7 @@ from datetime import datetime
 from app.db.session import get_db
 from app.models.user import User
 from app.models.agent import Agent, GroupPersonalityType
-from app.schemas.chat_schemas import (
+from app.schemas.chat import (
     AgentResponse,
 )
 from app.core.security import get_current_user

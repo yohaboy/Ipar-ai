@@ -260,7 +260,7 @@ async def test_collective_context_injection():
     section("TEST 6: Context Builder — Collective Context Injection")
 
     import inspect
-    from app.orchestration.context_builder import ContextBuilder
+    from app.services.context_builder import ContextBuilder
 
     # Check that both personal + group system prompts accept collective_context
     personal_src = inspect.getsource(ContextBuilder._build_personal_system_prompt)
@@ -279,7 +279,7 @@ async def test_collective_context_injection():
         return False
 
     # Check that the build_context helper passes it through
-    from app.orchestration.context_builder import build_context
+    from app.services.context_builder import build_context
     sig = inspect.signature(build_context)
     if "collective_context" in sig.parameters:
         ok("build_context helper exposes collective_context parameter")

@@ -18,8 +18,8 @@ from app.models.chat import Chat, ChatType
 from app.models.chat_message import ChatMessage
 from app.models.chat_participant import ChatParticipant
 from app.models.agent import Agent
-from app.orchestration.context_builder import build_context
-from app.orchestration.response_generator import generate_agent_response
+from app.services.context_builder import build_context
+from app.services.response_generator import generate_agent_response
 from app.services.context_service import ContextService
 from app.services.enhanced_websocket_manager import enhanced_manager
 from app.services.presence_manager import presence_manager
@@ -227,7 +227,7 @@ class AgentOrchestrator:
                         break
 
                     # ── Step 10: Project terminal state ───────────────────
-                    from app.orchestration.response_generator import response_generator
+                    from app.services.response_generator import response_generator
 
                     projection_msg = ChatMessage(
                         content=response_text,

@@ -130,3 +130,18 @@ textarea {
 .animate-fade-in {
     animation: fadeIn 0.4s ease-out forwards;
 }
+
+/* Spinner utility */
+@keyframes spin {
+    to { transform: rotate(360deg); }
+}
+.animate-spin {
+    animation: spin 0.8s linear infinite;
+}
+.spinner {
+    width: 36px; height: 36px;
+    border: 3px solid var(--border);
+    border-top-color: var(--primary);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+}

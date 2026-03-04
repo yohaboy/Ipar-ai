@@ -20,12 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.agent import Agent, AgentCategory
 from app.models.user import User
 from app.models.chat_message import ChatMessage
-from app.prompts.governing import get_governing_prompt
-from app.prompts.categories.romantic import get_romantic_prompt
-from app.prompts.categories.friend import get_friend_prompt
-from app.prompts.categories.supporter import get_supporter_prompt
-from app.prompts.group.group_rules import get_group_rules_prompt
-from app.prompts.group.agent_personalities import get_agent_personality_prompt
+from app.prompts.categories import get_governing_prompt, get_romantic_prompt, get_friend_prompt, get_supporter_prompt
+from app.prompts.group import get_group_rules_prompt, get_agent_personality_prompt
 from app.core.config import settings
 from app.core.logging import get_logger
 

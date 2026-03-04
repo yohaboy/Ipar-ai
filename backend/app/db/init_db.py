@@ -4,7 +4,7 @@ Database initialization and seeding.
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.agent import Agent, GroupPersonalityType
-from app.prompts.group.agent_personalities import GROUP_AGENT_CONFIGS
+from app.prompts.group import GROUP_AGENT_CONFIGS
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)

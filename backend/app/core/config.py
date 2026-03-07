@@ -1,15 +1,9 @@
-"""
-Application configuration using Pydantic Settings.
-Loads configuration from environment variables.
-"""
 from typing import List
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-class Settings(BaseSettings):
-    """Application settings loaded from environment variables."""
-    
+class Settings(BaseSettings):    
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -18,18 +12,18 @@ class Settings(BaseSettings):
     )
     
     # Database
-    DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/ai_partner_db"
+    DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/db"
     DATABASE_ECHO: bool = False
     
-    # Redis (optional - for caching presence and messages)
-    REDIS_URL: str = ""  # e.g., "redis://localhost:6379/0"
+    # Redis
+    REDIS_URL: str = ""
     
     # JWT Authentication
-    SECRET_KEY: str = "your-secret-key-change-this-in-production"
+    SECRET_KEY: str = "secret-key-in-production"
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 10080  # 7 days
     
-    # AI Provider (Provider-Agnostic)
+    # AI Provider
     AI_PROVIDER: str = "grok"  # "openai", "grok", "anthropic"
     
     # OpenAI Configuration

@@ -1,7 +1,3 @@
-"""
-Custom exceptions for the application.
-Provides clear, typed exceptions for better error handling.
-"""
 from typing import Any, Optional
 from fastapi import HTTPException, status
 

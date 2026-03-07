@@ -1,7 +1,3 @@
-"""
-Enhanced WebSocket connection manager with Redis Pub/Sub for horizontal scaling.
-Enforces event-driven invariants and delivery deduplication.
-"""
 from typing import Dict, Set, List, Optional, Any
 from fastapi import WebSocket
 from fastapi.encoders import jsonable_encoder
@@ -15,11 +11,7 @@ logger = get_logger(__name__)
 
 
 class EnhancedConnectionManager:
-    """
-    Manages WebSocket connections with a focus on event-driven delivery and
-    duplicate prevention.
-    """
-    
+
     def __init__(self):
         # Active connections: {user_id: Set[WebSocket]}
         self.active_connections: Dict[int, Set[WebSocket]] = {}
@@ -62,10 +54,6 @@ class EnhancedConnectionManager:
         # Missed messages are handled via explicit re-sync on the frontend.
     
     async def disconnect(self, websocket: WebSocket, user_id: int):
-        """
-        Remove connection and cleanup in-memory state.
-        Mobile-First: Automatically reconciles typing states if user disappears.
-        """
         user_id = int(user_id)
         if user_id in self.active_connections:
             self.active_connections[user_id].discard(websocket)
@@ -95,7 +83,6 @@ class EnhancedConnectionManager:
 
 
     async def subscribe_to_chat(self, user_id: int, chat_id: int):
-        """Subscribe user to targeted chat events."""
         user_id, chat_id = int(user_id), int(chat_id)
         
         if chat_id not in self.chat_subscriptions:
@@ -114,10 +101,6 @@ class EnhancedConnectionManager:
         logger.info(f"Targeted event-stream opened for User {user_id} -> Chat {chat_id}")
 
     async def broadcast_to_chat(self, payload: dict, chat_id: int, exclude_user_id: int = None):
-        """
-        Primary entry point for broadcasting domain events.
-        Enforces 1-event-1-broadcast invariant.
-        """
         chat_id = int(chat_id)
         event_type = payload.get('type')
         data = payload.get('data', {})
@@ -170,11 +153,9 @@ class EnhancedConnectionManager:
         await self._deliver_locally(chat_id, payload)
 
     async def broadcast_typing_indicator(self, chat_id: int, user_id: int, is_typing: bool):
-        """Targeted transient event: Typing status with state-transition guard."""
         chat_id, user_id = int(chat_id), int(user_id)
         current_state = self.typing_states.get((chat_id, user_id), False)
         
-        # Only broadcast if state is actually changing (false -> true or true -> false)
         if is_typing == current_state:
             return
             
@@ -194,5 +175,4 @@ class EnhancedConnectionManager:
         return user_id in self.active_connections
 
 
-# Initialized singleton for application scope
 enhanced_manager = EnhancedConnectionManager()

@@ -1,7 +1,3 @@
-"""
-Redis Pub/Sub service for cross-instance message broadcasting.
-Enables horizontal scaling of FastAPI instances.
-"""
 import json
 import asyncio
 from typing import Callable, Dict, Any, Optional
@@ -12,12 +8,7 @@ from app.core.logging import get_logger
 logger = get_logger(__name__)
 
 
-class RedisPubSubManager:
-    """
-    Manages Redis Pub/Sub for broadcasting messages across multiple FastAPI instances.
-    Strictly event-driven subscription management.
-    """
-    
+class RedisPubSubManager:    
     def __init__(self):
         self.redis_client: Optional[redis.Redis] = None
         self.pubsub: Optional[redis.client.PubSub] = None

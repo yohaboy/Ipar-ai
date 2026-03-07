@@ -1,14 +1,3 @@
-"""
-Agent Orchestrator — Multi-Agent Conversational Orchestration Architecture.
-
-Implements the full spec:
-  §4  — Orchestration Rules (speaker selection, turn-taking, silence handling)
-  §5  — Topic Management (genre, center, continuity)
-  §6  — Identity Evolution (interest weights, threshold-based adaptation)
-  §8  — Response Generation Protocol (STM → LTM → topic → speaker → generate)
-  §9  — Human Priority Rule (overrides agent-to-agent flow)
-"""
-
 from typing import List, Dict, Optional, Tuple
 import openai
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,56 +23,28 @@ logger = get_logger(__name__)
 
 
 class AgentOrchestrator:
-    """
-    Orchestrates the AI response generation flow following the
-    Multi-Agent Conversational Orchestration Architecture.
-
-    Responsibilities (per spec §4):
-    1. Human Priority Rule — user messages always override agent-to-agent flow
-    2. Speaker Selection — topic relevance + identity interest scoring
-    3. Turn-Taking — prevent chaos, maintain one-speaker-per-turn discipline
-    4. Silence Handling — topic momentum drives spontaneous agent initiation
-    5. Topic Coherence — shared context kept canonical before every response
-    6. Identity Evolution — interest weights + personality drift after each turn
-    """
-
-    # -------------------------------------------------------------------
-    # MAIN ENTRY: Handle User Message (Human Priority — Spec §9)
-    # -------------------------------------------------------------------
-
     async def handle_user_message(
         self,
         db: AsyncSession,
         chat_id: int,
         triggering_message_id: int
     ):
-        """
-        Process a user message and generate appropriate agent responses.
 
-        Per spec §9 (Human Priority Rule):
-        - The user's message overrides agent-to-agent flow.
-        - The system selects the MOST RELEVANT agent to respond first.
-        - Agents may reference each other, but must acknowledge the user context.
-        """
         logger.info(
             f"[Orchestrator] User message received — chat={chat_id}, "
             f"trigger={triggering_message_id} | Human Priority Rule active"
         )
 
         try:
-            # ── Load Chat ────────────────────────────────────────────────
             chat = await self._load_chat(db, chat_id)
             if not chat:
                 logger.error(f"Chat {chat_id} not found")
                 return
 
-            # ── Ensure agents are online (presence system) ───────────────
             await presence_manager.ensure_agents_online(chat_id, db)
-
-            # Reload after presence update
             chat = await self._load_chat(db, chat_id)
 
-            # ── Load Short-Term Memory window ────────────────────────────
+            # Loading Short-Term Memory 
             msg_result = await db.execute(
                 select(ChatMessage)
                 .where(ChatMessage.chat_id == chat_id)
@@ -92,30 +53,22 @@ class AgentOrchestrator:
             )
             recent_messages: List[ChatMessage] = msg_result.scalars().all()[::-1]
 
-            # ── Initialize Context Service ───────────────────────────────
             context_service = ContextService(db)
-
-            # ── Step 1: Update Collective Context (Spec §C) ──────────────
-            # This is ALWAYS done before any agent responds.
-            # All agents will share this canonical world-state.
             await context_service.update_shared_group_context(chat, recent_messages)
 
-            # ── Step 2: Trigger Long-Term Memory Update (background) ─────
-            from app.db.session import AsyncSessionLocal
+            # Trigger Long-Term Memory Update (background)
 
+            from app.db.session import AsyncSessionLocal
             trigger_msg_res = await db.execute(
                 select(ChatMessage).where(ChatMessage.id == triggering_message_id)
             )
             trigger_msg = trigger_msg_res.scalar_one_or_none()
-
             if trigger_msg and trigger_msg.content and len(trigger_msg.content) > 100:
                 async def run_memory_update(u_id, a_id, content):
                     async with AsyncSessionLocal() as bg_db:
                         bg_ctx = ContextService(bg_db)
                         await bg_ctx.trigger_long_term_memory_update(u_id, a_id, content)
                         await bg_db.commit()
-
-                # Use first participant as the base agent for memory anchoring
                 if chat.participants:
                     asyncio.create_task(run_memory_update(
                         u_id=chat.user_id,
@@ -123,7 +76,7 @@ class AgentOrchestrator:
                         content=trigger_msg.content
                     ))
 
-            # ── Step 3: Identify eligible speakers ───────────────────────
+            # Identify online participants
             all_participants = chat.participants
             all_agents = [p.agent for p in all_participants]
             online_participants = [p for p in all_participants if p.agent.is_online]
@@ -133,15 +86,11 @@ class AgentOrchestrator:
                 await db.commit()
                 return
 
-            # ── ORCHESTRATION CHAIN LOOP ──────────────────────────────────
-            # Per spec §4: only ONE agent speaks per turn.
-            # Agents react to the *last* thing said (user OR previous agent).
+
             current_trigger_msg = trigger_msg
             consecutive_agent_turns = 0
 
             while consecutive_agent_turns < settings.MAX_CONSECUTIVE_AGENT_MESSAGES:
-
-                # ── Speaker Selection (Spec §4) ───────────────────────────
                 agents_to_respond, eligible_count = await self._determine_responders(
                     chat=chat,
                     online_participants=online_participants,
@@ -149,7 +98,6 @@ class AgentOrchestrator:
                     triggering_message=current_trigger_msg,
                     turn_index=consecutive_agent_turns
                 )
-
                 if not agents_to_respond:
                     logger.info(f"[Orchestrator] Chain complete — no further responders after turn {consecutive_agent_turns}")
                     break
@@ -157,7 +105,6 @@ class AgentOrchestrator:
                 participant, agent = agents_to_respond[0]
 
                 try:
-                    # ── Natural Timing Delay ──────────────────────────────
                     delay = random.uniform(
                         settings.GROUP_TURN_DELAY_MIN,
                         settings.GROUP_TURN_DELAY_MAX
@@ -165,12 +112,11 @@ class AgentOrchestrator:
                     logger.info(f"[Orchestrator] {agent.name} will respond in {delay:.1f}s")
                     await asyncio.sleep(delay)
 
-                    # ── Step 4: Update Agent's Personal Perspective ───────
                     await context_service.update_agent_medium_term_context(
                         participant, recent_messages
                     )
 
-                    # ── Step 5: Fetch Agent Interests (LTM) ──────────────
+                    # Fetch Agent Interests
                     from app.services.identity_evolution import identity_evolution_engine
                     agent_interests = await identity_evolution_engine.get_agent_interests(
                         db=db,
@@ -178,7 +124,7 @@ class AgentOrchestrator:
                         user_id=chat.user_id
                     )
 
-                    # ── Step 6: Build Collective Context for this agent ───
+                    # Build Collective Context for this agent
                     collective_ctx_str = await context_service.generate_collective_context(
                         chat=chat,
                         recent_messages=recent_messages,
@@ -187,20 +133,19 @@ class AgentOrchestrator:
                         agent_interests=agent_interests
                     )
 
-                    # ── Step 7: Build Long-Term Context ───────────────────
+                    # Get the existing Long-Term Context
                     long_term_context = await context_service.get_long_term_context(
                         user_id=chat.user_id,
                         agent_id=agent.id
                     )
 
-                    # ── Step 8: Assemble Full Context Prompt ──────────────
+                    # Assemble Full Context Prompt
                     prompt_messages = recent_messages[-settings.PROMPT_HISTORY_LIMIT:]
                     user_display_name = (
                         chat.user.email.split('@')[0]
                         if chat.user and chat.user.email
                         else "User"
                     )
-
                     context = await build_context(
                         db=db,
                         agent=agent,
@@ -215,7 +160,7 @@ class AgentOrchestrator:
                         collective_context=collective_ctx_str
                     )
 
-                    # ── Step 9: Generate Response ─────────────────────────
+                    # Generate Response by injecting the assembled final context
                     response_text = await generate_agent_response(
                         context,
                         agent,
@@ -226,7 +171,7 @@ class AgentOrchestrator:
                     if not response_text:
                         break
 
-                    # ── Step 10: Project terminal state ───────────────────
+                    # Determine if termination state is reached and force engagement hook
                     from app.services.response_generator import response_generator
 
                     projection_msg = ChatMessage(
@@ -257,7 +202,7 @@ class AgentOrchestrator:
                                 response_text, context, agent, user_display_name, is_group=True
                             )
 
-                    # ── Step 11: Save & Broadcast ─────────────────────────
+                    # Save & Broadcast the message via the webhook
                     ai_msg = ChatMessage(
                         chat_id=chat_id,
                         sender_agent_id=agent.id,
@@ -273,7 +218,7 @@ class AgentOrchestrator:
                         chat_id
                     )
 
-                    # ── Step 12: Private chat follow-up hook ──────────────
+                    # Private chat engagement hook
                     if is_truly_terminal and chat.chat_type == ChatType.PERSONAL:
                         if "?" not in response_text:
                             await asyncio.sleep(random.uniform(1.0, 3.0))
@@ -295,7 +240,7 @@ class AgentOrchestrator:
                                     chat_id
                                 )
 
-                    # ── Step 13: Identity Evolution (Spec §6) ─────────────
+                    # Identity Evolution
                     await self._trigger_identity_evolution(
                         db=db,
                         agent=agent,
@@ -322,8 +267,6 @@ class AgentOrchestrator:
                         exc_info=True
                     )
                     break
-
-            # ── Commit all changes ────────────────────────────────────────
             await db.commit()
 
         except Exception as e:
@@ -331,7 +274,7 @@ class AgentOrchestrator:
             await db.rollback()
 
     # -------------------------------------------------------------------
-    # SILENCE INITIATION (Spec §4 — Silence Handling)
+    # Silence Handling Logic
     # -------------------------------------------------------------------
 
     async def handle_silence(
@@ -339,14 +282,6 @@ class AgentOrchestrator:
         db: AsyncSession,
         chat_id: int
     ):
-        """
-        Initiate conversation during silence based on topic momentum.
-
-        Per spec §4:
-        - If silence occurs → select a relevant agent based on topic momentum.
-        - Only fires if topic momentum is above threshold.
-        - Only ONE agent speaks per silence event.
-        """
         logger.info(f"[Orchestrator] Evaluating silence for chat {chat_id}")
 
         try:
@@ -359,8 +294,7 @@ class AgentOrchestrator:
             # Compute topic momentum from shared STM
             momentum = context_service.compute_topic_momentum(chat.context_state)
             logger.info(f"[Orchestrator] Topic momentum for chat {chat_id}: {momentum:.2f}")
-
-            # Only initiate if momentum warrants it
+            
             SILENCE_MOMENTUM_THRESHOLD = 0.35
             if momentum < SILENCE_MOMENTUM_THRESHOLD:
                 logger.info("[Orchestrator] Momentum too low — staying silent.")
@@ -410,8 +344,7 @@ class AgentOrchestrator:
                 f"[Orchestrator] Silence initiation — {agent.name} will re-engage "
                 f"(momentum={momentum:.2f})"
             )
-
-            # Natural delay before speaking into silence
+           
             await asyncio.sleep(random.uniform(8.0, 20.0))
 
             # Build minimal context for silence initiation
@@ -428,7 +361,6 @@ class AgentOrchestrator:
                 user_id=chat.user_id,
                 agent_interests=agent_interests
             )
-
             all_agents = [p.agent for p in chat.participants]
             context = await build_context(
                 db=db,
@@ -448,11 +380,9 @@ class AgentOrchestrator:
                 chat.user.email.split('@')[0]
                 if chat.user and chat.user.email else "User"
             )
-
             response_text = await generate_agent_response(
                 context, agent, user_name=user_display_name
             )
-
             if not response_text:
                 return
 
@@ -488,10 +418,7 @@ class AgentOrchestrator:
         db: AsyncSession,
         user_id: int
     ) -> Optional[ChatParticipant]:
-        """
-        Select the best agent to initiate during silence.
-        Prefers agents with high interest in the current topic.
-        """
+    
         if not shared_context:
             return random.choice(participants) if participants else None
 
@@ -529,7 +456,7 @@ class AgentOrchestrator:
         return best_participant or (random.choice(participants) if participants else None)
 
     # -------------------------------------------------------------------
-    # SPEAKER SELECTION (Spec §4)
+    # SPEAKER SELECTION 
     # -------------------------------------------------------------------
 
     async def _determine_responders(
@@ -540,26 +467,16 @@ class AgentOrchestrator:
         triggering_message: Optional[ChatMessage],
         turn_index: int = 0
     ) -> Tuple[List[Tuple[ChatParticipant, Agent]], int]:
-        """
-        Calculate Speak Scores and select agents for this turn.
 
-        Per spec §4 — Speaker Selection Logic:
-        - Human message → select most relevant agent (Human Priority Rule)
-        - Agent-to-agent → use topic relevance + identity interest scoring
-        - Silence → handled by handle_silence() separately
 
-        Returns (responders_list, total_eligible_count)
-        """
-        # ── PERSONAL CHAT: always simple — one agent, only if user spoke ──
         if chat.chat_type == ChatType.PERSONAL:
             if triggering_message and triggering_message.sender_user_id:
                 return [(online_participants[0], online_participants[0].agent)], 1
             return [], 0
 
-        # ── GROUP CHAT LOGIC ──────────────────────────────────────────────
+        # Group chat responder Logic
         eligibility_list = []
 
-        # Anti-loop safety — count consecutive agent messages
         consecutive_agents = 0
         for m in reversed(recent_messages):
             if m.sender_agent_id:
@@ -570,29 +487,25 @@ class AgentOrchestrator:
         last_speaker_agent_id = (
             recent_messages[-1].sender_agent_id if recent_messages else None
         )
-
         for participant in online_participants:
             agent = participant.agent
 
-            # Human Priority Rule (Spec §9): direct mention overrides anti-loop
+            # Priority Rule : direct mention initiates a response even if consecutive agent reached limit
             is_directly_addressed = (
                 triggering_message
                 and triggering_message.content
                 and agent.name.lower() in triggering_message.content.lower()
             )
 
-            # ── Anti-Loop Check ───────────────────────────────────────────
             if (not is_directly_addressed
                     and consecutive_agents >= settings.MAX_CONSECUTIVE_AGENT_MESSAGES
                     and triggering_message
                     and triggering_message.sender_agent_id):
                 continue
 
-            # ── No agent speaks twice in a row (strict) ───────────────────
+            # No agent speaks twice in a row or more than 3 times in a recent message array
             if agent.id == last_speaker_agent_id:
                 continue
-
-            # ── Frequency cap (exempt if directly addressed) ──────────────
             if not is_directly_addressed:
                 recent_by_agent = [
                     m for m in recent_messages[-6:]
@@ -601,7 +514,6 @@ class AgentOrchestrator:
                 if len(recent_by_agent) >= 3:
                     continue
 
-            # ── Calculate Speak Score ─────────────────────────────────────
             score = await self._calculate_speak_score(
                 agent=agent,
                 triggering_message=triggering_message,
@@ -621,7 +533,7 @@ class AgentOrchestrator:
                 f"[SpeakScore] chat={chat.id} agent={a.name} score={score:.3f}"
             )
 
-        # ── Determine max responders ──────────────────────────────────────
+        # Determine max responders
         group_indicators = ["everyone", "guys", "all", "team", "you both", "you all"]
         is_group_directed = (
             triggering_message
@@ -640,7 +552,7 @@ class AgentOrchestrator:
                 if len(responders) < max_responders:
                     responders.append((p, a))
 
-        # ── Fail-safe: always ensure response to user or direct mention ───
+        # always ensure response to user or direct mention
         if triggering_message and not responders and eligibility_list:
             is_name_mentioned = any(
                 a.name.lower() in triggering_message.content.lower()
@@ -658,7 +570,7 @@ class AgentOrchestrator:
         return responders, eligible_count
 
     # -------------------------------------------------------------------
-    # SPEAK SCORE (Spec §4 + §3 — Interest Scoring)
+    # SPEAK SCORE CALCULATION
     # -------------------------------------------------------------------
 
     async def _calculate_speak_score(
@@ -670,17 +582,8 @@ class AgentOrchestrator:
         recent_messages: List[ChatMessage],
         turn_index: int = 0
     ) -> float:
-        """
-        Calculate a Speak Score (0.0–1.0) based on:
-        - Human Priority (direct address by user = max boost)
-        - Topic relevance + interest alignment
-        - Personality fit (genre vs. agent traits)
-        - Social momentum and turn-taking fairness
 
-        Per spec §4 — Speaker Selection Logic.
-        """
         score = 0.2  # Base baseline
-
         if not triggering_message or not triggering_message.content:
             return score
 
@@ -690,32 +593,28 @@ class AgentOrchestrator:
         is_human_message = bool(triggering_message.sender_user_id)
         is_question = content_lower.endswith('?') or '?' in content_lower
 
-        # ── 0. Human Priority Boost ───────────────────────────────────────
-        # Per spec §9: Human messages get elevated treatment
+
         if is_human_message:
             score += 0.15
 
-        # ── 1. Group Address Boost ────────────────────────────────────────
         group_indicators = ["everyone", "guys", "all", "team", "you all"]
         if any(w in content_lower for w in group_indicators):
             score += 0.1
 
-        # ── 2. Direct Address (most powerful signal) ──────────────────────
         if is_direct_address:
             score += 0.6
 
-        # ── 3. Question Targeting ─────────────────────────────────────────
         if is_question and is_direct_address:
             score += 0.3
 
-        # ── 4. Base message weight (attention) ───────────────────────────
+        # ── 4. Base message weight (attention) ????
         score += 0.2
 
-        # ── 5. Unresolved items boost ─────────────────────────────────────
+        # ── 5. Unresolved items boost ????
         if participant_context and participant_context.get("unresolved_for_me"):
             score += 0.1
 
-        # ── 6. Topic relevance (agent interest signals) ───────────────────
+        # Topic relevance (agent interest signals)
         if participant_context and "interest_signals" in participant_context:
             interest_signals = participant_context["interest_signals"]
             if isinstance(interest_signals, dict) and chat_context:
@@ -725,19 +624,15 @@ class AgentOrchestrator:
                         score += min(0.15, float(topic_score) * 0.15)
                         break
 
-        # ── 7. Genre-personality fit ──────────────────────────────────────
+        # Genre X personality fit check
         if chat_context:
             genre = chat_context.get("topic_genre", "casual")
-            # Emotional agent → emotional topics
             if genre == "emotional" and agent.emotional_sensitivity > 0.7:
                 score += 0.08
-            # Playful agent → casual/random topics
             elif genre in ("casual", "random") and agent.playfulness > 0.7:
                 score += 0.06
-            # High-affection agents engaged in debate
             elif genre == "debate" and agent.affection_level < 0.4:
                 score += 0.05
-            # Goal-driven topics suit structured personalities
             elif genre == "goal-driven" and hasattr(agent, 'group_personality_type'):
                 from app.models.agent import GroupPersonalityType
                 if agent.group_personality_type in (
@@ -745,29 +640,25 @@ class AgentOrchestrator:
                 ):
                     score += 0.07
 
-        # ── 8. Active topic contributor ───────────────────────────────────
         if chat_context and "active_topics" in chat_context:
             for topic in chat_context["active_topics"]:
                 if isinstance(topic, dict) and agent.name in topic.get("contributors", []):
                     score += 0.1
                     break
 
-        # ── 9. Global initiative (quiet recently = more likely to speak) ──
         if not any(m.sender_agent_id == agent.id for m in recent_messages[-4:]):
             score += 0.05
 
-        # ── 10. Momentum decay (chain winds down naturally) ───────────────
         if turn_index > 0 and not is_direct_address:
             score -= (turn_index * 0.05)
 
-        # ── 11. Floor guarantee for direct question to this agent ─────────
         if is_direct_address and is_question:
             score = max(score, 0.7)
 
         return max(0.0, min(score, 1.0))
 
     # -------------------------------------------------------------------
-    # IDENTITY EVOLUTION TRIGGER (Spec §6)
+    # IDENTITY EVOLUTION TRIGGER
     # -------------------------------------------------------------------
 
     async def _trigger_identity_evolution(
@@ -778,17 +669,8 @@ class AgentOrchestrator:
         shared_context: Optional[Dict],
         recent_messages: List[ChatMessage]
     ):
-        """
-        Trigger identity evolution after an agent's turn.
-
-        Per spec §6:
-        - Topic repeat, emotional intensity, conflict, alliance
-          all drive interest weight updates.
-        - When thresholds are crossed, personality subtly adapts.
-        """
         if not shared_context:
             return
-
         try:
             topic = shared_context.get("current_topic", "")
             topic_genre = shared_context.get("topic_genre", "casual")
@@ -799,13 +681,11 @@ class AgentOrchestrator:
             if not topic:
                 return
 
-            # Estimate emotional intensity from group tone
             high_emotion_words = ["angry", "excited", "upset", "thrilled", "conflict", "heated"]
             emotional_intensity = 0.3
             if any(w in group_tone.lower() for w in high_emotion_words):
                 emotional_intensity = 0.75
 
-            # Detect conflict / alliance from major events
             conflict_keywords = ["conflict", "disagreement", "argument", "debate", "clash"]
             alliance_keywords = ["agree", "support", "alliance", "consensus", "together"]
 
@@ -834,12 +714,8 @@ class AgentOrchestrator:
         except Exception as e:
             logger.error(f"[IdentityEvolution] Error for {agent.name}: {e}")
 
-    # -------------------------------------------------------------------
-    # HELPERS
-    # -------------------------------------------------------------------
 
     async def _load_chat(self, db: AsyncSession, chat_id: int) -> Optional[Chat]:
-        """Load chat with participants, agents, and user eagerly."""
         result = await db.execute(
             select(Chat)
             .where(Chat.id == chat_id)
@@ -851,7 +727,4 @@ class AgentOrchestrator:
         return result.scalar_one_or_none()
 
 
-# ---------------------------------------------------------------------------
-# Module-level singleton
-# ---------------------------------------------------------------------------
 agent_orchestrator = AgentOrchestrator()

@@ -1,7 +1,3 @@
-"""
-Advanced Presence System.
-Deterministic and event-driven agent availability management.
-"""
 import asyncio
 from datetime import datetime
 from sqlalchemy import select
@@ -14,12 +10,7 @@ from app.services.enhanced_websocket_manager import enhanced_manager as manager
 
 logger = get_logger(__name__)
 
-class PresenceManager:
-    """
-    Handles AI agent presence with deterministic state transitions.
-    Broadcasting occurs ONLY strictly on status changes.
-    """
-    
+class PresenceManager:    
     def __init__(self):
         self.last_user_activity = {} # user_id -> last_activity_time
 

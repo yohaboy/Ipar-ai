@@ -1,7 +1,3 @@
-"""
-Chat-related Pydantic schemas.
-Consolidated from multiple repetitive schema files.
-"""
 from datetime import datetime
 from typing import Optional, List, Dict, Any
 from pydantic import BaseModel, Field, ConfigDict
@@ -11,7 +7,6 @@ from enum import Enum
 # ============= Shared Enums =============
 
 class MessageStatus(str, Enum):
-    """Message delivery status."""
     SENT = "sent"
     DELIVERED = "delivered"
     READ = "read"
@@ -20,7 +15,6 @@ class MessageStatus(str, Enum):
 # ============= Agent Schemas =============
 
 class AgentBase(BaseModel):
-    """Base agent schema."""
     name: str = Field(..., min_length=1, max_length=100)
     gender: str
     age: int
@@ -33,7 +27,6 @@ class AgentBase(BaseModel):
 
 
 class AgentResponse(AgentBase):
-    """Schema for agent response."""
     id: int
     traits: Optional[Dict[str, float]] = None
     
@@ -43,7 +36,6 @@ class AgentResponse(AgentBase):
 # ============= Chat Schemas =============
 
 class ChatResponse(BaseModel):
-    """Basic chat list response."""
     id: int
     chat_type: str
     title: Optional[str] = None
@@ -67,7 +59,6 @@ class ChatParticipantResponse(BaseModel):
 
 
 class ChatDetailResponse(ChatResponse):
-    """Detailed chat response with full participant info."""
     participants: List[ChatParticipantResponse]
     unread_count: int = 0
     

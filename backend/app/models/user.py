@@ -1,4 +1,3 @@
-"""User database model."""
 from datetime import datetime
 from typing import TYPE_CHECKING
 from sqlalchemy import Integer, String, DateTime, CheckConstraint, Boolean, JSON
@@ -14,9 +13,7 @@ if TYPE_CHECKING:
     from app.models.memory import LongTermMemory, EpisodicMemory
 
 
-class User(Base):
-    """User model with age validation, authentication, and onboarding."""
-    
+class User(Base):    
     __tablename__ = "users"
     
     # Primary fields

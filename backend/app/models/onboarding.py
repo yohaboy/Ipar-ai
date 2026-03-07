@@ -1,4 +1,3 @@
-"""Onboarding models - for multi-step user onboarding."""
 from datetime import datetime
 from typing import TYPE_CHECKING
 from sqlalchemy import Integer, String, DateTime, ForeignKey, Text, JSON, Enum as SQLEnum
@@ -12,7 +11,6 @@ if TYPE_CHECKING:
 
 
 class QuestionType(str, enum.Enum):
-    """Types of onboarding questions."""
     MULTIPLE_CHOICE = "multiple_choice"
     SCALE = "scale"
     TEXT = "text"
@@ -72,12 +70,8 @@ class OnboardingAnswer(Base):
         nullable=False,
         index=True
     )
-    
-    # Answer (can be string, int, or float depending on question type)
     answer_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     answer_numeric: Mapped[float | None] = mapped_column(Integer, nullable=True)
-    
-    # Timestamp
     answered_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
 
     def __repr__(self) -> str:

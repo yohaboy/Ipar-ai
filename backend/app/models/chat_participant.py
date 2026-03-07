@@ -1,4 +1,3 @@
-"""Chat participant model - links agents to chats."""
 from datetime import datetime
 from typing import TYPE_CHECKING
 from sqlalchemy import Integer, DateTime, ForeignKey, JSON
@@ -12,10 +11,6 @@ if TYPE_CHECKING:
 
 
 class ChatParticipant(Base):
-    """
-    Represents an agent's participation in a chat.
-    Links agents to chats (especially for group chats).
-    """
     __tablename__ = "chat_participants"
 
     # Primary fields

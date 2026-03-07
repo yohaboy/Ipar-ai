@@ -1,4 +1,3 @@
-"""Offline message queue for participants who are offline."""
 from sqlalchemy import Column, BigInteger, Integer, String, DateTime, Boolean, ForeignKey
 from sqlalchemy.orm import relationship
 from datetime import datetime
@@ -7,10 +6,6 @@ from app.db.base_class import Base
 
 
 class OfflineMessageQueue(Base):
-    """
-    Queues messages for offline participants.
-    When a participant comes online, they receive all queued messages.
-    """
     __tablename__ = "offline_message_queue"
 
     id = Column(BigInteger, primary_key=True, index=True)
@@ -29,7 +24,7 @@ class OfflineMessageQueue(Base):
     delivered_at = Column(DateTime, nullable=True)
     
     # Priority (for future use: urgent messages, mentions, etc.)
-    priority = Column(Integer, default=0)  # Higher = more important
+    priority = Column(Integer, default=0)
     
     # Relationships
     message = relationship("ChatMessage")

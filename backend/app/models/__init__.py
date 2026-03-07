@@ -1,5 +1,3 @@
-"""Database models package."""
-
 # Import all models for Alembic autogenerate
 from app.db.base_class import Base
 from app.models.user import User

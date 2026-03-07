@@ -1,4 +1,3 @@
-"""OpenAI LLM provider implementation."""
 from typing import List, Dict
 from openai import AsyncOpenAI
 from app.providers.base import BaseLLMProvider
@@ -8,9 +7,7 @@ from app.core.logging import get_logger
 logger = get_logger(__name__)
 
 
-class OpenAIProvider(BaseLLMProvider):
-    """OpenAI implementation of LLM provider."""
-    
+class OpenAIProvider(BaseLLMProvider):    
     def __init__(self):
         self.client = AsyncOpenAI(
             api_key=settings.OPENAI_API_KEY,
@@ -26,7 +23,7 @@ class OpenAIProvider(BaseLLMProvider):
         top_p: float = 1.0,
         **kwargs
     ) -> str:
-        """Generate response using OpenAI API."""
+
         if not self.client:
             raise ValueError("OpenAI client not initialized. Check OPENAI_API_KEY.")
         

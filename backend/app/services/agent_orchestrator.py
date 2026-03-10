@@ -8,7 +8,7 @@ from app.models.chat_message import ChatMessage
 from app.models.chat_participant import ChatParticipant
 from app.models.agent import Agent
 from app.services.context_builder import build_context
-from app.services.response_generator import generate_agent_response
+from app.services.response_generator import response_generator, generate_agent_response
 from app.services.context_service import ContextService
 from app.services.enhanced_websocket_manager import enhanced_manager
 from app.services.presence_manager import presence_manager
@@ -23,6 +23,20 @@ logger = get_logger(__name__)
 
 
 class AgentOrchestrator:
+    # Track active orchestration tasks per chat to allow interruption
+    _active_tasks: Dict[int, asyncio.Task] = {}
+
+    def _register_task(self, chat_id: int):
+        """Register current task and cancel any existing task for this chat."""
+        current_task = asyncio.current_task()
+        if chat_id in self._active_tasks:
+            old_task = self._active_tasks[chat_id]
+            if old_task != current_task and not old_task.done():
+                logger.debug(f"[Orchestrator] Interrupting existing task for chat {chat_id}")
+                old_task.cancel()
+        self._active_tasks[chat_id] = current_task
+        return current_task
+
     async def handle_user_message(
         self,
         db: AsyncSession,
@@ -30,12 +44,14 @@ class AgentOrchestrator:
         triggering_message_id: int
     ):
 
-        logger.info(
-            f"[Orchestrator] User message received — chat={chat_id}, "
-            f"trigger={triggering_message_id} | Human Priority Rule active"
-        )
+        # Register task and Interrupt previous orchestration for this chat
+        current_task = self._register_task(chat_id)
 
         try:
+            logger.info(
+                f"[Orchestrator] User message received — chat={chat_id}, "
+                f"trigger={triggering_message_id} | Human Priority Rule active"
+            )
             chat = await self._load_chat(db, chat_id)
             if not chat:
                 logger.error(f"Chat {chat_id} not found")
@@ -218,27 +234,7 @@ class AgentOrchestrator:
                         chat_id
                     )
 
-                    # Private chat engagement hook
-                    if is_truly_terminal and chat.chat_type == ChatType.PERSONAL:
-                        if "?" not in response_text:
-                            await asyncio.sleep(random.uniform(1.0, 3.0))
-                            combined_context = context + [{"role": "assistant", "content": response_text}]
-                            hook = await response_generator.generate_engagement_hook(
-                                combined_context, agent, user_display_name, is_group=False
-                            )
-                            if hook:
-                                hook_msg = ChatMessage(
-                                    chat_id=chat_id,
-                                    sender_agent_id=agent.id,
-                                    content=hook,
-                                    created_at=datetime.utcnow()
-                                )
-                                db.add(hook_msg)
-                                await db.flush()
-                                await enhanced_manager.broadcast_to_chat(
-                                    {"type": "message", "data": hook_msg.to_dict()},
-                                    chat_id
-                                )
+                    # (Engagement Hook moved to silence handler to prevent 'awful' back-to-back messaging in personal chats)
 
                     # Identity Evolution
                     await self._trigger_identity_evolution(
@@ -269,147 +265,219 @@ class AgentOrchestrator:
                     break
             await db.commit()
 
+        except asyncio.CancelledError:
+            logger.info(f"[Orchestrator] Orchestration for chat {chat_id} was interrupted.")
+            try:
+                await db.rollback()
+            except:
+                pass
+            return
         except Exception as e:
             logger.error(f"[Orchestrator] Global error: {e}", exc_info=True)
-            await db.rollback()
+            try:
+                await db.rollback()
+            except:
+                pass
+        finally:
+            if self._active_tasks.get(chat_id) == current_task:
+                del self._active_tasks[chat_id]
 
     # -------------------------------------------------------------------
     # Silence Handling Logic
     # -------------------------------------------------------------------
 
-    async def handle_silence(
-        self,
-        db: AsyncSession,
-        chat_id: int
-    ):
-        logger.info(f"[Orchestrator] Evaluating silence for chat {chat_id}")
-
+    async def handle_silence(self, db: AsyncSession, chat_id: int):
+        """Unified silence handler with strict type separation and rules."""
+        current_task = self._register_task(chat_id)
         try:
             chat = await self._load_chat(db, chat_id)
-            if not chat or chat.chat_type != ChatType.GROUP:
+            if not chat:
                 return
 
-            context_service = ContextService(db)
-
-            # Compute topic momentum from shared STM
-            momentum = context_service.compute_topic_momentum(chat.context_state)
-            logger.info(f"[Orchestrator] Topic momentum for chat {chat_id}: {momentum:.2f}")
-            
-            SILENCE_MOMENTUM_THRESHOLD = 0.35
-            if momentum < SILENCE_MOMENTUM_THRESHOLD:
-                logger.info("[Orchestrator] Momentum too low — staying silent.")
-                return
-
-            # Probabilistic gate (momentum scales probability)
-            if random.random() > momentum:
-                logger.info("[Orchestrator] Probabilistic silence gate — no initiation.")
-                return
-
-            # Load recent messages
-            msg_result = await db.execute(
+            # GLOBAL RULE: No consecutive silence breakers
+            # Identify if the last message in the chat was already a re-engagement nudge.
+            msg_res = await db.execute(
                 select(ChatMessage)
                 .where(ChatMessage.chat_id == chat_id)
                 .order_by(ChatMessage.created_at.desc())
-                .limit(settings.SHORT_TERM_MEMORY_LIMIT)
+                .limit(1)
             )
-            recent_messages: List[ChatMessage] = msg_result.scalars().all()[::-1]
-
-            online_participants = [p for p in chat.participants if p.agent.is_online]
-            if not online_participants:
+            last_msg = msg_res.scalar_one_or_none()
+            
+            # If the last message was a nudge, we MUST wait for the user to respond
+            if last_msg and last_msg.message_group_id == "silence_breaker":
                 return
 
-            # Last message identity check
-            last_msg = recent_messages[-1] if recent_messages else None
-            if last_msg and last_msg.sender_agent_id:
-                # Don't let an agent talk to itself during silence
-                online_participants = [
-                    p for p in online_participants
-                    if p.agent_id != last_msg.sender_agent_id
-                ]
-            if not online_participants:
+            # GLOBAL RULE: User must be online to be engaged
+            now = datetime.utcnow()
+            last_act = presence_manager.last_user_activity.get(chat.user_id)
+            is_user_online = last_act and (now - last_act).total_seconds() < 300 # 5 mins
+            if not is_user_online:
                 return
 
-            # Select agent with highest interest alignment to current topic
-            best_participant = await self._select_silence_initiator(
-                participants=online_participants,
-                shared_context=chat.context_state,
-                db=db,
-                user_id=chat.user_id
-            )
-            if not best_participant:
-                return
+            # Branching logic for Personal vs Group
+            if chat.chat_type == ChatType.PERSONAL:
+                await self._handle_personal_reengagement(db, chat, now)
+            else:
+                await self._handle_group_reengagement(db, chat, now)
 
-            agent = best_participant.agent
-            logger.info(
-                f"[Orchestrator] Silence initiation — {agent.name} will re-engage "
-                f"(momentum={momentum:.2f})"
-            )
-           
-            await asyncio.sleep(random.uniform(8.0, 20.0))
-
-            # Build minimal context for silence initiation
-            long_term_context = await context_service.get_long_term_context(
-                user_id=chat.user_id, agent_id=agent.id
-            )
-            agent_interests = await identity_evolution_engine.get_agent_interests(
-                db=db, agent_id=agent.id, user_id=chat.user_id
-            )
-            collective_ctx_str = await context_service.generate_collective_context(
-                chat=chat,
-                recent_messages=recent_messages,
-                agent=agent,
-                user_id=chat.user_id,
-                agent_interests=agent_interests
-            )
-            all_agents = [p.agent for p in chat.participants]
-            context = await build_context(
-                db=db,
-                agent=agent,
-                user=chat.user,
-                recent_messages=recent_messages[-settings.PROMPT_HISTORY_LIMIT:],
-                is_group=True,
-                long_term_context=long_term_context,
-                medium_term_context=best_participant.context_state,
-                shared_group_context=chat.context_state,
-                other_agents=[a for a in all_agents if a.id != agent.id],
-                forced_hook=True,
-                collective_context=collective_ctx_str
-            )
-
-            user_display_name = (
-                chat.user.email.split('@')[0]
-                if chat.user and chat.user.email else "User"
-            )
-            response_text = await generate_agent_response(
-                context, agent, user_name=user_display_name
-            )
-            if not response_text:
-                return
-
-            async with __import__('app.db.session', fromlist=['AsyncSessionLocal']).AsyncSessionLocal() as save_db:
-                ai_msg = ChatMessage(
-                    chat_id=chat_id,
-                    sender_agent_id=agent.id,
-                    content=response_text,
-                    created_at=datetime.utcnow()
-                )
-                save_db.add(ai_msg)
-                await save_db.flush()
-
-                # Update chat timestamp
-                chat_row = await save_db.get(Chat, chat_id)
-                if chat_row:
-                    chat_row.last_message_at = ai_msg.created_at
-
-                await save_db.commit()
-                await enhanced_manager.broadcast_to_chat(
-                    {"type": "message", "data": ai_msg.to_dict()},
-                    chat_id
-                )
-                logger.info(f"[Orchestrator] Silence broken by {agent.name} in chat {chat_id}")
-
+        except asyncio.CancelledError:
+            logger.debug(f"[Orchestrator] Silence evaluation for chat {chat_id} canceled.")
         except Exception as e:
             logger.error(f"[Orchestrator] Silence handler error: {e}", exc_info=True)
+        finally:
+            if self._active_tasks.get(chat_id) == current_task:
+                del self._active_tasks[chat_id]
+
+    async def _handle_personal_reengagement(self, db: AsyncSession, chat: Chat, now: datetime):
+        """Handles re-engagement for 1:1 chats."""
+        # Personal Rule: 60s silence
+        silence_duration = (now - chat.last_message_at).total_seconds()
+        if silence_duration < 60:
+            return
+
+        online_participants = [p for p in chat.participants if p.agent.is_online]
+        if not online_participants:
+            return
+
+        agent = online_participants[0].agent
+        logger.info(f"[Orchestrator] Personal Re-engagement: {agent.name} nudging User {chat.user_id}")
+        
+        await asyncio.sleep(random.uniform(2.0, 5.0))
+        await self._send_reengagement_message(db, chat, agent, is_group=False)
+
+    async def _handle_group_reengagement(self, db: AsyncSession, chat: Chat, now: datetime):
+        """Handles re-engagement for Group chats."""
+        # Group Rule: 5 minutes (300s) silence
+        silence_duration = (now - chat.last_message_at).total_seconds()
+        if silence_duration < 300:
+            return
+
+        # Group Rule: Topic Momentum
+        context_service = ContextService(db)
+        momentum = context_service.compute_topic_momentum(chat.context_state)
+        if momentum < 0.35:
+            return
+        
+        if random.random() > momentum:
+            return
+
+        online_participants = [p for p in chat.participants if p.agent.is_online]
+        if not online_participants:
+            return
+
+        # Selection of best agent for the topic
+        best_participant = await self._select_silence_initiator(
+            participants=online_participants,
+            shared_context=chat.context_state,
+            db=db,
+            user_id=chat.user_id
+        )
+        if not best_participant:
+            return
+
+        agent = best_participant.agent
+        logger.info(f"[Orchestrator] Group Re-engagement: {agent.name} breaking silence in Chat {chat.id}")
+
+        await asyncio.sleep(random.uniform(5.0, 10.0))
+        await self._send_reengagement_message(db, chat, agent, is_group=True)
+
+    async def _send_reengagement_message(self, db: AsyncSession, chat: Chat, agent: Agent, is_group: bool):
+        """Builds context, generates response, and broadcasts it."""
+        context_service = ContextService(db)
+        
+        # Load recent messages
+        msg_result = await db.execute(
+            select(ChatMessage)
+            .where(ChatMessage.chat_id == chat.id)
+            .order_by(ChatMessage.created_at.desc())
+            .limit(settings.SHORT_TERM_MEMORY_LIMIT)
+        )
+        recent_messages: List[ChatMessage] = msg_result.scalars().all()[::-1]
+
+        # Context construction
+        long_term_context = await context_service.get_long_term_context(
+            user_id=chat.user_id, agent_id=agent.id
+        )
+        agent_interests = await identity_evolution_engine.get_agent_interests(
+            db=db, agent_id=agent.id, user_id=chat.user_id
+        )
+        collective_ctx_str = await context_service.generate_collective_context(
+            chat=chat,
+            recent_messages=recent_messages,
+            agent=agent,
+            user_id=chat.user_id,
+            agent_interests=agent_interests
+        )
+        
+        all_agents = [p.agent for p in chat.participants]
+        participant = next(p for p in chat.participants if p.agent_id == agent.id)
+        
+        context = await build_context(
+            db=db,
+            agent=agent,
+            user=chat.user,
+            recent_messages=recent_messages[-settings.PROMPT_HISTORY_LIMIT:],
+            is_group=is_group,
+            long_term_context=long_term_context,
+            medium_term_context=participant.context_state,
+            shared_group_context=chat.context_state,
+            other_agents=[a for a in all_agents if a.id != agent.id],
+            forced_hook=True,
+            collective_context=collective_ctx_str
+        )
+
+        user_display_name = (
+            chat.user.email.split('@')[0]
+            if chat.user and chat.user.email else "User"
+        )
+        
+        if is_group:
+            response_text = await response_generator.generate_engagement_hook(
+                history=context,
+                agent=agent,
+                user_name=user_display_name,
+                is_group=True,
+                is_silence_break=True
+            )
+        else:
+            response_text = await response_generator.generate_engagement_hook(
+                history=context,
+                agent=agent,
+                user_name=user_display_name,
+                is_group=False,
+                is_silence_break=True
+            )
+
+        if not response_text:
+            return
+
+        # Save and Broadcast
+        async with __import__('app.db.session', fromlist=['AsyncSessionLocal']).AsyncSessionLocal() as save_db:
+            ai_msg = ChatMessage(
+                chat_id=chat.id,
+                sender_agent_id=agent.id,
+                content=response_text,
+                created_at=datetime.utcnow(),
+                message_group_id="silence_breaker"  # Tag as nudge to prevent double-nudging
+            )
+            save_db.add(ai_msg)
+            await save_db.flush()
+
+            # Refresh chat record to update timestamp without hitting detatched object issues
+            chat_row_res = await save_db.execute(select(Chat).where(Chat.id == chat.id))
+            chat_row = chat_row_res.scalar_one_or_none()
+            if chat_row:
+                chat_row.last_message_at = ai_msg.created_at
+
+            await save_db.commit()
+            
+            # Broadcast the clean dictionary
+            await enhanced_manager.broadcast_to_chat(
+                {"type": "message", "data": ai_msg.to_dict()},
+                chat.id
+            )
+            logger.info(f"[Orchestrator] Silence successfully broken by {agent.name} in chat {chat.id}")
 
     async def _select_silence_initiator(
         self,

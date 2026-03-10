@@ -146,11 +146,47 @@ class PresenceManager:
         except Exception as e:
             logger.error(f"Error ensuring agents online: {e}")
 
+    async def _scan_for_silence(self):
+        """Identifies chats where re-engagement might be needed."""
+        from app.services.agent_orchestrator import agent_orchestrator
+        from app.models.chat import Chat
+        
+        async with AsyncSessionLocal() as db:
+            try:
+                # Find active chats with no activity for > 60 seconds but < 2 hours 
+                # (to avoid waking up very old conversations unexpectedly)
+                now = datetime.utcnow()
+                # We use a broad window to find chats that might need a nudge
+                query = select(Chat.id).where(
+                    Chat.is_active == True,
+                )
+                chat_ids = (await db.execute(query)).scalars().all()
+                
+                async def run_silence_eval(c_id: int):
+                    async with AsyncSessionLocal() as runner_db:
+                        await agent_orchestrator.handle_silence(runner_db, c_id)
+
+                for cid in chat_ids:
+                    # Each re-engagement evaluation must have its own session to avoid concurrent transaction errors
+                    asyncio.create_task(run_silence_eval(cid))
+                    
+            except Exception as e:
+                logger.error(f"Error in silence scan: {e}")
+
     async def start_loop(self):
         """Maintenance loop – quiet unless state changes."""
         logger.info("Event-driven Presence System Initialized.")
+        
+        # Initial wait to let system warm up
+        await asyncio.sleep(10)
+        
         while True:
+            # Presence logic (every cycle for now, could be dampened)
             await self.run_cycle()
-            await asyncio.sleep(300) # Check every 5 mins
+            
+            # Silence discovery (every 60s)
+            await self._scan_for_silence()
+            
+            await asyncio.sleep(60) 
 
 presence_manager = PresenceManager()

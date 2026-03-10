@@ -7,17 +7,19 @@ from app.core.logging import get_logger
 logger = get_logger(__name__)
 
 async def seed_starter_agents(db: AsyncSession):
-    result = await db.execute(select(Agent).where(Agent.is_group_agent == True))
-    existing_agents = result.scalars().all()
+    logger.info("Checking for group agent templates...")
     
-    if not existing_agents:
-        logger.info("Seeding the default group agents...")
+    for personality_type, config in GROUP_AGENT_CONFIGS.items():
+        # Check if agent with this name already exists as a template
+        result = await db.execute(
+            select(Agent).where(Agent.name == config["name"], Agent.is_group_agent == True)
+        )
+        existing = result.scalar_one_or_none()
         
-        agents_to_add = []
-        
-        for personality_type, config in GROUP_AGENT_CONFIGS.items():
-            enum_type = GroupPersonalityType[personality_type.upper()]
+        if not existing:
+            logger.info(f"Seeding agent template: {config['name']} ({personality_type})")
             
+            enum_type = GroupPersonalityType[personality_type.upper()]
             traits = config.get("traits", {})
             
             agent = Agent(
@@ -44,10 +46,7 @@ async def seed_starter_agents(db: AsyncSession):
                 communication_pace="fast" if personality_type == "playful" else "moderate",
                 is_online=True
             )
-            agents_to_add.append(agent)
+            db.add(agent)
             
-        db.add_all(agents_to_add)
-        await db.commit()
-        logger.info(f"Successfully seeded {len(agents_to_add)} group agents.")
-    else:
-        logger.info(f"Group agents already exist ({len(existing_agents)} found). Skipping seed.")
+    await db.commit()
+    logger.info("Agent template check/seed complete.")

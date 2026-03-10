@@ -25,6 +25,7 @@ class GroupPersonalityType(str, enum.Enum):
     EMOTIONAL = "emotional"
     LOGICAL = "logical"
     PLAYFUL = "playful"
+    SUPPORTER = "supporter"
 
 
 class Agent(Base):

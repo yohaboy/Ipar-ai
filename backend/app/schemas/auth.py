@@ -11,13 +11,17 @@ class UserRegister(BaseModel):
     # User selects a starter agent template during registration
     selected_agent_id: int
     
+    # User customizes the selected agent
+    agent_name: str = Field(..., min_length=1, max_length=100)
+    agent_age: int = Field(..., ge=18)
+    
     @field_validator("age")
     @classmethod
     def validate_user_age(cls, v: int) -> int:
         if v < settings.MINIMUM_USER_AGE:
             raise ValueError(f"You must be at least {settings.MINIMUM_USER_AGE} years old to use this service")
         return v
-
+    
 
 class UserLogin(BaseModel):
     email: EmailStr

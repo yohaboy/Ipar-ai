@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+import random
 
 from app.db.session import get_db
 from app.models.user import User
@@ -58,10 +59,18 @@ async def register(
     selected_personal_agent = None
 
     for template in templates:
+        # Use template defaults unless it's the selected one
+        name = template.name
+        age = template.age
+        
+        if template.id == user_data.selected_agent_id:
+            name = user_data.agent_name
+            age = user_data.agent_age
+
         pa = Agent(
-            name=template.name,
+            name=name,
             gender=template.gender,
-            age=template.age,
+            age=age,
             description=template.description,
             is_personal_agent=True,
             is_group_agent=False,
@@ -98,10 +107,37 @@ async def register(
     await db.flush()
     db.add(ChatParticipant(chat_id=p_chat.id, agent_id=selected_personal_agent.id))
 
+    # Selection logic for the Group Chat (3 agents, excluding personal)
+    # If user is male: 1 male, 2 female
+    # If user is female: 2 male, 1 female
+    other_agents = [pa for pa in personal_agents if pa.id != selected_personal_agent.id]
+    
+    needed_m = 1 if user.gender == "male" else 2
+    needed_f = 2 if user.gender == "male" else 1
+    
+    males = [a for a in other_agents if a.gender == "male"]
+    females = [a for a in other_agents if a.gender == "female"]
+    
+    group_selection = []
+    
+    # Try to pick required count
+    selected_males = random.sample(males, min(len(males), needed_m))
+    selected_females = random.sample(females, min(len(females), needed_f))
+    
+    group_selection.extend(selected_males)
+    group_selection.extend(selected_females)
+    
+    # If we have less than 3 (due to gender imbalance), fill from remaining
+    remaining = [a for a in other_agents if a not in group_selection]
+    while len(group_selection) < 3 and remaining:
+        extra = random.choice(remaining)
+        group_selection.append(extra)
+        remaining.remove(extra)
+
     g_chat = Chat(user_id=user.id, chat_type=ChatType.GROUP, title="Group chat")
     db.add(g_chat)
     await db.flush()
-    for pa in personal_agents:
+    for pa in group_selection:
         db.add(ChatParticipant(chat_id=g_chat.id, agent_id=pa.id))
 
     await db.commit()

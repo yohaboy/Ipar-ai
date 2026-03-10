@@ -60,12 +60,12 @@ async def register(
 
     for template in templates:
         # Use template defaults unless it's the selected one
-        name = template.name
-        age = template.age
-        
         if template.id == user_data.selected_agent_id:
             name = user_data.agent_name
             age = user_data.agent_age
+        else:
+            name = template.name
+            age = random.randint(user_data.age, user_data.age + 4)
 
         pa = Agent(
             name=name,

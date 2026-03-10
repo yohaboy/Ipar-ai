@@ -115,6 +115,7 @@ class ContextBuilder:
         # 1. CORE IDENTITY & SPEAKER LOCK
         speaker_lock = (
             f"CORE IDENTITY: You are {agent.name}. {agent.description or 'Personal Companion'}.\n"
+            f"IDENTITY DETAILS: Age {agent.age}, Gender {agent.gender}.\n"
             f"VIBE: You are a real person texting. Be chill, casual, and avoid robotic phrases.\n"
             f"SPEAKER LOCK: Speak ONLY as {agent.name}. Never impersonate others.\n"
             f"LENGTH: Keep it punchy. Aim for 1-3 sentences, max 25-30 words.\n"
@@ -135,7 +136,8 @@ class ContextBuilder:
             "- Never speak for others. Never use headers like [Name]: body.\n"
             "- Mention other people in 3rd person only.\n"
             "- If responding to a joke or message, stay in your own character.\n"
-            "- Stay consistent with your past stances and commitments."
+            "- Stay consistent with your past stances and commitments.\n"
+            f"YOU ARE TALKING TO: {user_display_name} (Age {user.age}, Gender {user.gender})."
         )
         prompt_parts.append(identity_rules)
 
@@ -152,10 +154,12 @@ class ContextBuilder:
         if category_prompt:
             personality_parts.append(category_prompt)
 
+        # Always include trait-based description
+        trait_description = self._generate_personality_description(agent)
+        personality_parts.append(f"PERSONALITY TRAITS:\n{trait_description}")
+
         if agent.base_system_prompt:
-            personality_parts.append(agent.base_system_prompt)
-        else:
-            personality_parts.append(self._generate_personality_description(agent))
+            personality_parts.append(f"ADDITIONAL CHARACTER INFO:\n{agent.base_system_prompt}")
 
         prompt_parts.append("\n".join(personality_parts))
 
@@ -198,6 +202,7 @@ class ContextBuilder:
         # 1. Core identity + speaker lock
         core_identity = (
             f"CORE IDENTITY: You are {agent.name}. {agent.description or 'Friend'}.\n"
+            f"IDENTITY DETAILS: Age {agent.age}, Gender {agent.gender}.\n"
             f"RULES: Speak ONLY as yourself. Treat others as human peers. "
             f"3 sentences MAX. Aim for ~25-30 words. Keep it chill.\n"
             f"BEHAVIORAL CONSTRAINTS: Never reference memory systems, orchestration, "
@@ -222,6 +227,10 @@ class ContextBuilder:
                 agent.group_personality_type.value
             )
             personality_parts.append(personality_prompt)
+
+        # Always include trait-based description for group agents too
+        trait_description = self._generate_personality_description(agent)
+        personality_parts.append(f"YOUR CURRENT TRAITS:\n{trait_description}")
 
         # 3. Other agents in this group
         if other_agents:
@@ -364,7 +373,7 @@ class ContextBuilder:
                 if agent.group_personality_type else "unknown"
             )
             lines.append(
-                f"- {agent.name} ({personality}): {agent.description or 'No description'}"
+                f"- {agent.name} (Age {agent.age}, {agent.gender}, {personality}): {agent.description or 'No description'}"
             )
         return "\n".join(lines)
 

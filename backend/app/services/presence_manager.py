@@ -1,4 +1,5 @@
 import asyncio
+import random
 from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
@@ -16,7 +17,14 @@ class PresenceManager:
 
     def report_user_activity(self, user_id: int):
         """Register interaction to influence agent sleep cycles."""
-        self.last_user_activity[user_id] = datetime.utcnow()
+        now = datetime.utcnow()
+        self.last_user_activity[user_id] = now
+        # Prune old activity to prevent memory leaks (1% chance per call)
+        if random.random() < 0.01:
+            self.last_user_activity = {
+                uid: act for uid, act in self.last_user_activity.items()
+                if (now - act).total_seconds() < 1800 # 30 min limit
+            }
 
     async def run_cycle(self):
         """
@@ -25,9 +33,28 @@ class PresenceManager:
         """
         async with AsyncSessionLocal() as db:
             try:
-                result = await db.execute(select(Agent))
-                agents = result.scalars().all()
                 now = datetime.utcnow()
+                # Find users active on THIS node (last 30 mins)
+                active_user_ids = [
+                    uid for uid, last_act in self.last_user_activity.items()
+                    if (now - last_act).total_seconds() < 1800
+                ]
+                
+                if not active_user_ids:
+                    return
+
+                # ONLY process agents linked to locally active users.
+                # This ensures horizontal scalability and true isolation.
+                from app.models.chat import Chat
+                agent_query = (
+                    select(Agent)
+                    .join(ChatParticipant, ChatParticipant.agent_id == Agent.id)
+                    .join(Chat, Chat.id == ChatParticipant.chat_id)
+                    .where(Chat.user_id.in_(active_user_ids))
+                    .distinct()
+                )
+                result = await db.execute(agent_query)
+                agents = result.scalars().all()
                 
                 for agent in agents:
                     was_online = agent.is_online
@@ -153,12 +180,22 @@ class PresenceManager:
         
         async with AsyncSessionLocal() as db:
             try:
-                # Find active chats with no activity for > 60 seconds but < 2 hours 
-                # (to avoid waking up very old conversations unexpectedly)
                 now = datetime.utcnow()
-                # We use a broad window to find chats that might need a nudge
+                
+                # Isolation Rule: Only scan chats for users active on THIS instance.
+                # This prevents "noise" in logs/CPU from thousands of other active users in a scaled system.
+                active_user_ids = [
+                    uid for uid, last_act in self.last_user_activity.items()
+                    if (now - last_act).total_seconds() < 180 # 3 minutes
+                ]
+                
+                if not active_user_ids:
+                    return
+
+                # We only check active chats for locally active users
                 query = select(Chat.id).where(
                     Chat.is_active == True,
+                    Chat.user_id.in_(active_user_ids)
                 )
                 chat_ids = (await db.execute(query)).scalars().all()
                 

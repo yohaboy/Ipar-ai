@@ -294,8 +294,7 @@ class AgentOrchestrator:
             if not chat:
                 return
 
-            # GLOBAL RULE: No consecutive silence breakers
-            # Identify if the last message in the chat was already a re-engagement nudge.
+            # Get the last message to check global safety rules
             msg_res = await db.execute(
                 select(ChatMessage)
                 .where(ChatMessage.chat_id == chat_id)
@@ -304,9 +303,16 @@ class AgentOrchestrator:
             )
             last_msg = msg_res.scalar_one_or_none()
             
-            # If the last message was a nudge, we MUST wait for the user to respond
-            if last_msg and last_msg.message_group_id == "silence_breaker":
-                return
+            if last_msg:
+                # GLOBAL RULE 1: No consecutive silence breakers
+                if last_msg.message_group_id == "silence_breaker":
+                    return
+
+                # GLOBAL RULE 2: If the last message was a question from an agent, wait for user response
+                # (Socially, we don't want to double-nudge if a question is already pending)
+                if last_msg.sender_agent_id and last_msg.content and "?" in last_msg.content:
+                    logger.info(f"[Orchestrator] Pending question from agent in chat {chat_id}. Skipping silence breaker.")
+                    return
 
             # GLOBAL RULE: User must be online to be engaged
             now = datetime.utcnow()
@@ -319,7 +325,9 @@ class AgentOrchestrator:
             if chat.chat_type == ChatType.PERSONAL:
                 await self._handle_personal_reengagement(db, chat, now)
             else:
-                await self._handle_group_reengagement(db, chat, now)
+                # Group Chat: Silence breakers removed as per user request.
+                # Engagement hooks (terminal turn additions) handle re-engagement.
+                return
 
         except asyncio.CancelledError:
             logger.debug(f"[Orchestrator] Silence evaluation for chat {chat_id} canceled.")
@@ -344,45 +352,11 @@ class AgentOrchestrator:
         logger.info(f"[Orchestrator] Personal Re-engagement: {agent.name} nudging User {chat.user_id}")
         
         await asyncio.sleep(random.uniform(2.0, 5.0))
-        await self._send_reengagement_message(db, chat, agent, is_group=False)
+        await self._send_reengagement_message(db, chat, agent)
 
-    async def _handle_group_reengagement(self, db: AsyncSession, chat: Chat, now: datetime):
-        """Handles re-engagement for Group chats."""
-        # Group Rule: 5 minutes (300s) silence
-        silence_duration = (now - chat.last_message_at).total_seconds()
-        if silence_duration < 300:
-            return
 
-        # Group Rule: Topic Momentum
-        context_service = ContextService(db)
-        momentum = context_service.compute_topic_momentum(chat.context_state)
-        if momentum < 0.35:
-            return
-        
-        if random.random() > momentum:
-            return
 
-        online_participants = [p for p in chat.participants if p.agent.is_online]
-        if not online_participants:
-            return
-
-        # Selection of best agent for the topic
-        best_participant = await self._select_silence_initiator(
-            participants=online_participants,
-            shared_context=chat.context_state,
-            db=db,
-            user_id=chat.user_id
-        )
-        if not best_participant:
-            return
-
-        agent = best_participant.agent
-        logger.info(f"[Orchestrator] Group Re-engagement: {agent.name} breaking silence in Chat {chat.id}")
-
-        await asyncio.sleep(random.uniform(5.0, 10.0))
-        await self._send_reengagement_message(db, chat, agent, is_group=True)
-
-    async def _send_reengagement_message(self, db: AsyncSession, chat: Chat, agent: Agent, is_group: bool):
+    async def _send_reengagement_message(self, db: AsyncSession, chat: Chat, agent: Agent):
         """Builds context, generates response, and broadcasts it."""
         context_service = ContextService(db)
         
@@ -418,7 +392,7 @@ class AgentOrchestrator:
             agent=agent,
             user=chat.user,
             recent_messages=recent_messages[-settings.PROMPT_HISTORY_LIMIT:],
-            is_group=is_group,
+            is_group=False,
             long_term_context=long_term_context,
             medium_term_context=participant.context_state,
             shared_group_context=chat.context_state,
@@ -432,22 +406,14 @@ class AgentOrchestrator:
             if chat.user and chat.user.email else "User"
         )
         
-        if is_group:
-            response_text = await response_generator.generate_engagement_hook(
-                history=context,
-                agent=agent,
-                user_name=user_display_name,
-                is_group=True,
-                is_silence_break=True
-            )
-        else:
-            response_text = await response_generator.generate_engagement_hook(
-                history=context,
-                agent=agent,
-                user_name=user_display_name,
-                is_group=False,
-                is_silence_break=True
-            )
+        # Generate engagement hook (Silence breaker context)
+        response_text = await response_generator.generate_engagement_hook(
+            history=context,
+            agent=agent,
+            user_name=user_display_name,
+            is_group=False,
+            is_silence_break=True
+        )
 
         if not response_text:
             return
@@ -479,49 +445,7 @@ class AgentOrchestrator:
             )
             logger.info(f"[Orchestrator] Silence successfully broken by {agent.name} in chat {chat.id}")
 
-    async def _select_silence_initiator(
-        self,
-        participants: List[ChatParticipant],
-        shared_context: Optional[Dict],
-        db: AsyncSession,
-        user_id: int
-    ) -> Optional[ChatParticipant]:
-    
-        if not shared_context:
-            return random.choice(participants) if participants else None
 
-        current_topic = shared_context.get("current_topic", "")
-        best_score = -1.0
-        best_participant = None
-
-        for p in participants:
-            score = 0.0
-
-            # Check interest alignment
-            interests = await identity_evolution_engine.get_agent_interests(
-                db=db, agent_id=p.agent_id, user_id=user_id
-            )
-            for interest in interests:
-                if current_topic and interest.get("topic", "").lower() in current_topic.lower():
-                    score += interest.get("weight", 0)
-                    break
-
-            # Fallback: agents that contributed to active topics speak first
-            active_topics = shared_context.get("active_topics", [])
-            for t in active_topics:
-                if isinstance(t, dict) and p.agent.name in t.get("contributors", []):
-                    score += 0.3
-                    break
-
-            # Unresolved items boost initiative
-            if p.context_state and p.context_state.get("unresolved_for_me"):
-                score += 0.2
-
-            if score > best_score:
-                best_score = score
-                best_participant = p
-
-        return best_participant or (random.choice(participants) if participants else None)
 
     # -------------------------------------------------------------------
     # SPEAKER SELECTION 

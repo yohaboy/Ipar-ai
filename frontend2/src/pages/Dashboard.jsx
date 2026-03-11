@@ -409,7 +409,7 @@ const Dashboard = () => {
 
                 .msg-row {
                     display: flex; gap: 10px;
-                    max-width: 78%; align-self: flex-start;
+                    max-width: 100%; align-self: flex-start;
                 }
                 .msg-row.own {
                     align-self: flex-end;

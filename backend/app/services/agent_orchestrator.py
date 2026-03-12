@@ -362,6 +362,10 @@ class AgentOrchestrator:
 
     async def _handle_personal_reengagement(self, db: AsyncSession, chat: Chat, now: datetime):
         """Handles re-engagement for 1:1 chats."""
+        # HUMAN-LIKE PRESENCE CHECK: Agent must be online to nudge the user
+        if presence_manager.is_agent_offline(chat.id):
+            return
+
         # Personal Rule: 60s silence
         silence_duration = (now - chat.last_message_at).total_seconds()
         if silence_duration < 60:

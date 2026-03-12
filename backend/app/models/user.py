@@ -22,7 +22,7 @@ class User(Base):
     hashed_password: Mapped[str] = mapped_column(String, nullable=False)
     
     # Profile
-    gender: Mapped[str] = mapped_column(String(20), nullable=False)  # "male", "female", "other"
+    gender: Mapped[str] = mapped_column(String(20), nullable=False)  # "male", "female"
     age: Mapped[int] = mapped_column(Integer, nullable=False)
     
     # Onboarding

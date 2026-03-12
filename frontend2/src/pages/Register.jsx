@@ -10,7 +10,7 @@ const Register = () => {
     email: '',
     password: '',
     age: 18,
-    gender: 'other',
+    gender: 'male',
     selected_agent_id: null,
     agent_name: '',
     agent_age: 20
@@ -139,7 +139,6 @@ const Register = () => {
                   >
                     <option value="male">Male</option>
                     <option value="female">Female</option>
-                    <option value="other">Other</option>
                   </select>
                 </div>
               </div>

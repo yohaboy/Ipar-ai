@@ -1,3 +1,4 @@
+from typing import Literal
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from app.core.config import settings
 
@@ -6,7 +7,7 @@ class UserRegister(BaseModel):
     email: EmailStr
     password: str = Field(..., min_length=8)
     age: int = Field(..., ge=settings.MINIMUM_USER_AGE)
-    gender: str = Field(..., description="User's gender (male, female, other)")
+    gender: Literal["male", "female"] = Field(..., description="User's gender (male, female)")
     
     # User selects a starter agent template during registration
     selected_agent_id: int

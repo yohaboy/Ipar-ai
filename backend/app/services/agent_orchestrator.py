@@ -59,6 +59,16 @@ class AgentOrchestrator:
 
             await presence_manager.ensure_agents_online(chat_id, db)
             chat = await self._load_chat(db, chat_id)
+            if not chat:
+                logger.error(f"Chat {chat_id} not found")
+                return
+
+            # --- Human-like Presence Logic ---
+            if chat.chat_type == ChatType.PERSONAL and presence_manager.is_agent_offline(chat_id):
+                presence_manager.message_queue.store_message(chat_id, triggering_message_id)
+                await db.commit()
+                return
+            # ----------------------------------
 
             # Loading Short-Term Memory 
             msg_result = await db.execute(
@@ -95,7 +105,12 @@ class AgentOrchestrator:
             # Identify online participants
             all_participants = chat.participants
             all_agents = [p.agent for p in all_participants]
-            online_participants = [p for p in all_participants if p.agent.is_online]
+            
+            # Logic: Group chats bypass human-like presence; Personal chats respect it.
+            if chat.chat_type == ChatType.GROUP:
+                online_participants = all_participants
+            else:
+                online_participants = [p for p in all_participants if p.agent.is_online]
 
             if not online_participants:
                 logger.info("No online agents. Shared context updated — done.")

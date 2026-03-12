@@ -1,19 +1,74 @@
 import asyncio
 import random
-from datetime import datetime
+from datetime import datetime, timedelta
+from typing import Dict, List, Any
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 from app.db.session import AsyncSessionLocal
 from app.models.agent import Agent
+from app.models.chat import Chat, ChatType
 from app.models.chat_participant import ChatParticipant
 from app.core.logging import get_logger
 from app.services.enhanced_websocket_manager import enhanced_manager as manager
 
 logger = get_logger(__name__)
 
+# Human-like presence rules (Online Min, Online Max, Offline Min, Offline Max) in minutes
+PRESENCE_RULES = [
+    (6, 10, 2, 4), (8, 12, 3, 5), (10, 15, 3, 6), (12, 18, 4, 7),
+    (15, 20, 5, 8), (18, 25, 6, 10), (20, 30, 7, 12), (22, 35, 6, 11),
+    (25, 40, 8, 14), (28, 45, 10, 15), (30, 50, 10, 18), (35, 55, 12, 20),
+    (40, 60, 10, 15), (45, 70, 12, 18), (50, 75, 15, 20), (12, 20, 3, 5),
+    (16, 24, 4, 6), (20, 28, 5, 7), (24, 36, 6, 9), (30, 45, 7, 10)
+]
+
+class PresenceScheduler:
+    def __init__(self, chat_id: int):
+        self.chat_id = chat_id
+        self.current_state = "ONLINE"  # Start online
+        self.current_rule = None
+        self.transition_time = datetime.utcnow()
+        self._reset_schedule()
+
+    def _reset_schedule(self):
+        self.current_rule = random.choice(PRESENCE_RULES)
+        on_min, on_max, off_min, off_max = self.current_rule
+        
+        if self.current_state == "ONLINE":
+            duration = random.randint(on_min, on_max)
+        else:
+            duration = random.randint(off_min, off_max)
+            
+        self.transition_time = datetime.utcnow() + timedelta(minutes=duration)
+        logger.debug(f"Scheduler for chat {self.chat_id}: Next state {'OFFLINE' if self.current_state == 'ONLINE' else 'ONLINE'} in {duration} mins")
+
+    def update(self) -> bool:
+        """Returns True if state changed."""
+        now = datetime.utcnow()
+        if now >= self.transition_time:
+            self.current_state = "OFFLINE" if self.current_state == "ONLINE" else "ONLINE"
+            self._reset_schedule()
+            return True
+        return False
+
+class MessageQueue:
+    def __init__(self):
+        self.queued_messages: Dict[int, List[int]] = {} # chat_id -> [message_ids]
+
+    def store_message(self, chat_id: int, message_id: int):
+        if chat_id not in self.queued_messages:
+            self.queued_messages[chat_id] = []
+        self.queued_messages[chat_id].append(message_id)
+        logger.info(f"Queued message {message_id} for chat {chat_id} (Agent OFFLINE)")
+
+    def get_pending(self, chat_id: int) -> List[int]:
+        return self.queued_messages.pop(chat_id, [])
+
 class PresenceManager:    
     def __init__(self):
         self.last_user_activity = {} # user_id -> last_activity_time
+        self.schedulers: Dict[int, PresenceScheduler] = {} # chat_id -> PresenceScheduler
+        self.message_queue = MessageQueue()
 
     def report_user_activity(self, user_id: int):
         """Register interaction to influence agent sleep cycles."""
@@ -43,9 +98,49 @@ class PresenceManager:
                 if not active_user_ids:
                     return
 
-                # ONLY process agents linked to locally active users.
-                # This ensures horizontal scalability and true isolation.
+                # 1. Update Human-Like Schedulers for active personal chats
                 from app.models.chat import Chat
+                chat_query = (
+                    select(Chat)
+                    .where(Chat.chat_type == ChatType.PERSONAL)
+                    .where(Chat.user_id.in_(active_user_ids))
+                    .options(selectinload(Chat.participants).selectinload(ChatParticipant.agent))
+                )
+                chats = (await db.execute(chat_query)).scalars().all()
+                active_personal_agent_ids = set()
+
+                for chat in chats:
+                    if chat.id not in self.schedulers:
+                        self.schedulers[chat.id] = PresenceScheduler(chat.id)
+                    
+                    state_changed = self.schedulers[chat.id].update()
+                    is_online = self.schedulers[chat.id].current_state == "ONLINE"
+                    
+                    # Track which agents are currently processing a personal chat online state
+                    if chat.participants:
+                        agent = chat.participants[0].agent
+                        active_personal_agent_ids.add(agent.id)
+
+                        if state_changed:
+                            # TRIGGER BROADCAST for state change
+                            agent.is_online = is_online
+                            agent.last_seen = now
+                            logger.info(f"Presence Event (Personal): Agent {agent.name} in chat {chat.id} is now {self.schedulers[chat.id].current_state}")
+                            
+                            payload = {
+                                "type": "presence",
+                                "data": {
+                                    "agent_id": agent.id,
+                                    "is_online": is_online,
+                                    "last_seen": agent.last_seen.isoformat()
+                                }
+                            }
+                            await manager.broadcast_to_chat(payload, chat.id)
+                            
+                            if is_online:
+                                asyncio.create_task(self._process_pending_queue(chat.id))
+
+                # 2. Global agent presence logic (primarily for group agents or fallback)
                 agent_query = (
                     select(Agent)
                     .join(ChatParticipant, ChatParticipant.agent_id == Agent.id)
@@ -57,22 +152,20 @@ class PresenceManager:
                 agents = result.scalars().all()
                 
                 for agent in agents:
+                    # Skip if already handled by personal chat scheduler in this cycle
+                    if agent.id in active_personal_agent_ids:
+                        continue
+
                     was_online = agent.is_online
-                    
-                    # Logic: Deterministic inactivity timeout
-                    # If offline, wake up if time matches base availability
-                    # If online, go offline only if idle for > 30 mins
                     user_is_active = await self._is_linked_user_active(agent.id, db)
                     should_be_online = self._evaluate_state(agent, now, user_is_active)
                     
                     if should_be_online != was_online:
-                        # STATE CHANGE EVENT -> TRIGGER BROADCAST
                         agent.is_online = should_be_online
                         agent.last_seen = now
                         
                         logger.info(f"Presence Event: Agent {agent.name} is now {'ONLINE' if should_be_online else 'OFFLINE'}")
                         
-                        # Find targeted channels
                         chat_ids = (await db.execute(
                             select(ChatParticipant.chat_id).where(ChatParticipant.agent_id == agent.id)
                         )).scalars().all()
@@ -131,6 +224,31 @@ class PresenceManager:
         # This is a domain event reaction, not a timed broadcast.
         pass
 
+    def is_agent_offline(self, chat_id: int) -> bool:
+        """Check if agent is human-like offline for this chat."""
+        scheduler = self.schedulers.get(chat_id)
+        if scheduler and scheduler.current_state == "OFFLINE":
+            return True
+        return False
+
+    async def _process_pending_queue(self, chat_id: int):
+        """Process messages queued while agent was offline."""
+        from app.services.agent_orchestrator import agent_orchestrator
+        pending_ids = self.message_queue.get_pending(chat_id)
+        if not pending_ids:
+            return
+
+        logger.info(f"Processing {len(pending_ids)} pending messages for chat {chat_id}")
+        for msg_id in pending_ids:
+            try:
+                async with AsyncSessionLocal() as db:
+                    await agent_orchestrator.handle_user_message(db, chat_id, msg_id)
+                    await db.commit()
+                # Natural gap between responses
+                await asyncio.sleep(2)
+            except Exception as e:
+                logger.error(f"Error processing pending message {msg_id}: {e}")
+
     async def ensure_agents_online(self, chat_id: int, db):
         """Forcefully update presence for agents in a specific chat if user is active."""
         try:
@@ -153,6 +271,16 @@ class PresenceManager:
 
             for p in chat.participants:
                 agent = p.agent
+                
+                # PERSONAL CHAT CHECK: Respect scheduler
+                if chat.chat_type == ChatType.PERSONAL:
+                    if chat.id not in self.schedulers:
+                        self.schedulers[chat.id] = PresenceScheduler(chat.id)
+                    
+                    if self.schedulers[chat.id].current_state == "OFFLINE":
+                        # If offline in scheduler, don't force online
+                        continue
+
                 if not agent.is_online:
                     agent.is_online = True
                     agent.last_seen = now

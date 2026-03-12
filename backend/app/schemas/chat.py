@@ -41,6 +41,8 @@ class ChatResponse(BaseModel):
     title: Optional[str] = None
     is_active: bool
     last_message_at: datetime
+    is_online: Optional[bool] = None
+    last_seen: Optional[datetime] = None
     
     model_config = ConfigDict(from_attributes=True)
 

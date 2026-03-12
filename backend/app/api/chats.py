@@ -37,21 +37,31 @@ async def list_chats(
     query = (
         select(Chat)
         .where(Chat.user_id == current_user.id, Chat.is_active == True)
+        .options(selectinload(Chat.participants).selectinload(ChatParticipant.agent))
         .order_by(Chat.last_message_at.desc())
     )
     result = await db.execute(query)
     chats = result.scalars().all()
 
-    return [
-        ChatResponse(
+    resp = []
+    for c in chats:
+        is_o = None
+        ls = None
+        if c.chat_type == ChatType.PERSONAL and c.participants:
+            agent = c.participants[0].agent
+            is_o = agent.is_online
+            ls = agent.last_seen
+            
+        resp.append(ChatResponse(
             id=c.id,
             chat_type=c.chat_type,
             title=c.title,
             is_active=c.is_active,
             last_message_at=c.last_message_at,
-        )
-        for c in chats
-    ]
+            is_online=is_o,
+            last_seen=ls
+        ))
+    return resp
 
 
 @router.get("/{chat_id}", response_model=ChatDetailResponse)

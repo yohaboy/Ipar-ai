@@ -14,6 +14,20 @@ const fmtTime = (iso) => {
   } catch { return ''; }
 };
 
+const formatLastSeen = (iso) => {
+  if (!iso) return 'last seen recently';
+  try {
+    const date = new Date(iso);
+    const now = new Date();
+    const diff = (now - date) / 1000; // seconds
+
+    if (diff < 60) return 'last seen just now';
+    if (diff < 3600) return `last seen ${Math.floor(diff / 60)}m ago`;
+    if (diff < 86400) return `last seen at ${date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+    return `last seen ${date.toLocaleDateString()}`;
+  } catch { return 'last seen recently'; }
+};
+
 const AGENT_COLORS = [
   ['#6366f1', 'rgba(99,102,241,0.15)'],
   ['#ec4899', 'rgba(236,72,153,0.15)'],
@@ -125,11 +139,11 @@ const Dashboard = () => {
           // Update participant online status in chatInfo
           setChatInfo(prev => {
             if (!prev) return prev;
-            const { agent_id, is_online } = payload.data;
+            const { agent_id, is_online, last_seen } = payload.data;
             return {
               ...prev,
               participants: prev.participants.map(p =>
-                p.agent_id === agent_id ? { ...p, is_online } : p
+                p.agent_id === agent_id ? { ...p, is_online, last_seen: last_seen || p.last_seen } : p
               )
             };
           });
@@ -236,13 +250,17 @@ const Dashboard = () => {
             })}
           </div>
           <div className="ch-text">
-            <h2>{chatInfo?.title || '...'}</h2>
+            <h2>
+              {chatInfo?.title ||
+                (!isGroup && chatInfo?.participants?.[0]?.agent_name) ||
+                '...'}
+            </h2>
             <div className="ch-sub">
               {isGroup
                 ? <><span className="dot online" /> {onlineCount} online</>
-                : chatInfo?.participants[0]?.is_online
+                : chatInfo?.participants?.[0]?.is_online
                   ? <><span className="dot online" /> Online</>
-                  : <><span className="dot" /> Away</>
+                  : <><span className="dot" /> {formatLastSeen(chatInfo?.participants?.[0]?.last_seen)}</>
               }
             </div>
           </div>
@@ -275,9 +293,10 @@ const Dashboard = () => {
                     <div
                       className="msg-av"
                       title={participant?.agent_name || 'AI'}
-                      style={{ background: bgColor, color }}
+                      style={{ background: bgColor, color, position: 'relative' }}
                     >
                       {(participant?.agent_name?.[0] || 'A')}
+                      {participant?.is_online && <span className="av-dot msg-av-dot" />}
                     </div>
                   )}
                   <div className="msg-body">
@@ -375,9 +394,10 @@ const Dashboard = () => {
                 .stack-av:first-child { margin-left: 0; }
                 .av-dot {
                     position: absolute; bottom: -2px; right: -2px;
-                    width: 10px; height: 10px;
+                    width: 11px; height: 11px;
                     background: var(--success); border-radius: 50%;
                     border: 2px solid var(--bg-main);
+                    box-shadow: 0 0 6px var(--success);
                 }
                 .ch-text h2 { font-size: 16px; font-weight: 700; }
                 .ch-sub {
@@ -429,6 +449,10 @@ const Dashboard = () => {
                 .sender-label {
                     font-size: 11px; font-weight: 700;
                     padding-left: 2px;
+                }
+
+                .msg-av-dot {
+                    width: 8px; height: 8px; border: 1.5px solid var(--bg-main);
                 }
 
                 .bubble {

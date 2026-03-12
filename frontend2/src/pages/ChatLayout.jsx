@@ -10,7 +10,7 @@ import CreateGroupModal from '../components/chat/CreateGroupModal';
 
 const getAvatarLetter = (chat) => {
   const t = chat.title || '';
-  // "Chat with Alex" → "A"
+  // "Chat with Alex" -> "A"
   const withName = t.split('with ')[1];
   return withName ? withName[0] : t[0] || '?';
 };
@@ -110,6 +110,7 @@ const ChatLayout = () => {
                 >
                   <div className="ci-avatar personal">
                     {getAvatarLetter(chat)}
+                    {chat.is_online && <div className="av-dot" />}
                   </div>
                   <div className="ci-info">
                     <div className="ci-top">
@@ -289,6 +290,14 @@ const ChatLayout = () => {
                     border-radius: 14px;
                     display: flex; align-items: center; justify-content: center;
                     font-weight: 700; font-size: 17px; color: white;
+                    position: relative;
+                }
+                .av-dot {
+                    position: absolute; bottom: -2px; right: -2px;
+                    width: 12px; height: 12px;
+                    background: var(--success); border-radius: 50%;
+                    border: 2px solid var(--bg-main);
+                    box-shadow: 0 0 6px var(--success);
                 }
                 .ci-avatar.personal { background: linear-gradient(135deg, #6366f1, #a855f7); }
                 .ci-avatar.group    { background: linear-gradient(135deg, #f59e0b, #ef4444); }

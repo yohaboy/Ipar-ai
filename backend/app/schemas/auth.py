@@ -5,7 +5,8 @@ from app.core.config import settings
 
 class UserRegister(BaseModel):
     email: EmailStr
-    password: str = Field(..., min_length=8)
+    password: str | None = Field(None, min_length=8)
+    google_id: str | None = None
     age: int = Field(..., ge=settings.MINIMUM_USER_AGE)
     gender: Literal["male", "female"] = Field(..., description="User's gender (male, female)")
     

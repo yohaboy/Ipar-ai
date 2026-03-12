@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Request
+from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 import random
@@ -16,6 +17,8 @@ from app.core.security import (
     create_access_token,
     get_current_user,
 )
+from app.services.oauth import oauth
+from app.core.config import settings
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -44,9 +47,13 @@ async def register(
             detail="No agent templates found to initialize user account",
         )
 
+    if not user_data.google_id and not user_data.password:
+        raise HTTPException(status_code=400, detail="Password is required for email registration")
+
     user = User(
         email=user_data.email,
-        hashed_password=get_password_hash(user_data.password),
+        hashed_password=get_password_hash(user_data.password) if user_data.password else None,
+        google_id=user_data.google_id,
         age=user_data.age,
         gender=user_data.gender,
         onboarding_completed=False,
@@ -182,3 +189,42 @@ async def get_current_user_info(
     current_user: User = Depends(get_current_user),
 ):
     return current_user
+
+
+@router.get("/google")
+async def google_login(request: Request):
+    """Initiate Google OAuth flow."""
+    return await oauth.google.authorize_redirect(request, settings.GOOGLE_REDIRECT_URI)
+
+
+@router.get("/google/callback")
+async def google_callback(request: Request, db: AsyncSession = Depends(get_db)):
+    """Handle Google OAuth callback."""
+    try:
+        token = await oauth.google.authorize_access_token(request)
+    except Exception as e:
+        logger.error(f"Google auth failed: {e}")
+        return RedirectResponse(url=f"{settings.FRONTEND_URL}/login?error=Google authentication failed")
+
+    user_info = token.get('userinfo')
+    if not user_info:
+        return RedirectResponse(url=f"{settings.FRONTEND_URL}/login?error=Could not retrieve user info")
+
+    email = user_info.get('email')
+    google_id = user_info.get('sub')
+
+    # Check if user exists
+    result = await db.execute(select(User).where((User.google_id == google_id) | (User.email == email)))
+    user = result.scalar_one_or_none()
+
+    if user:
+        # User exists, log them in
+        if not user.google_id:
+            user.google_id = google_id
+            await db.commit()
+        
+        access_token = create_access_token(data={"sub": str(user.id)})
+        return RedirectResponse(url=f"{settings.FRONTEND_URL}/login?token={access_token}")
+    else:
+        # New user, redirect to register with Google info
+        return RedirectResponse(url=f"{settings.FRONTEND_URL}/register?email={email}&google_id={google_id}")

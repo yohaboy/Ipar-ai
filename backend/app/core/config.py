@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     SECRET_KEY: str = "secret-key-in-production"
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 10080  # 7 days
+    GOOGLE_CLIENT_ID: str = ""
+    GOOGLE_CLIENT_SECRET: str = ""
+    GOOGLE_REDIRECT_URI: str = "http://localhost:8000/api/v1/auth/google/callback"
+    FRONTEND_URL: str = "http://localhost:5173"
     
     # AI Provider
     AI_PROVIDER: str = "grok"  # "openai", "grok", "anthropic"

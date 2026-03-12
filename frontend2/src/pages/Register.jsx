@@ -32,6 +32,18 @@ const Register = () => {
       }
     };
     fetchTemplates();
+
+    // Handle Google Pre-fill
+    const params = new URLSearchParams(window.location.search);
+    const email = params.get('email');
+    const googleId = params.get('google_id');
+    if (email || googleId) {
+      setFormData(prev => ({
+        ...prev,
+        email: email || prev.email,
+        google_id: googleId || null
+      }));
+    }
   }, []);
 
   const handleSubmit = async (e) => {
@@ -144,19 +156,21 @@ const Register = () => {
               </div>
             </div>
 
-            <div className="input-group">
-              <label>Password</label>
-              <div className="input-wrapper">
-                <Lock size={18} className="input-icon" />
-                <input
-                  type="password"
-                  placeholder="At least 8 characters"
-                  value={formData.password}
-                  onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                  required
-                />
+            {!formData.google_id && (
+              <div className="input-group">
+                <label>Password</label>
+                <div className="input-wrapper">
+                  <Lock size={18} className="input-icon" />
+                  <input
+                    type="password"
+                    placeholder="At least 8 characters"
+                    value={formData.password}
+                    onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                    required
+                  />
+                </div>
               </div>
-            </div>
+            )}
 
             <button type="button" onClick={nextStep} className="primary-btn">
               Next Step <ChevronRight size={18} />

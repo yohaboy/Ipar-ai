@@ -26,13 +26,13 @@ class AgentOrchestrator:
     # Track active orchestration tasks per chat to allow interruption
     _active_tasks: Dict[int, asyncio.Task] = {}
 
-    def _register_task(self, chat_id: int):
+    def _register_task(self, chat_id: int, source: str = "unknown"):
         """Register current task and cancel any existing task for this chat."""
         current_task = asyncio.current_task()
         if chat_id in self._active_tasks:
             old_task = self._active_tasks[chat_id]
             if old_task != current_task and not old_task.done():
-                logger.debug(f"[Orchestrator] Interrupting existing task for chat {chat_id}")
+                logger.info(f"[Orchestrator] {source.upper()} is interrupting an existing task for chat {chat_id}")
                 old_task.cancel()
         self._active_tasks[chat_id] = current_task
         return current_task
@@ -45,7 +45,7 @@ class AgentOrchestrator:
     ):
 
         # Register task and Interrupt previous orchestration for this chat
-        current_task = self._register_task(chat_id)
+        current_task = self._register_task(chat_id, source="user_message")
 
         try:
             logger.info(
@@ -288,7 +288,15 @@ class AgentOrchestrator:
 
     async def handle_silence(self, db: AsyncSession, chat_id: int):
         """Unified silence handler with strict type separation and rules."""
-        current_task = self._register_task(chat_id)
+        # BUG FIX: Do not interrupt if a user-driven orchestration or another task is already active
+        # Silent evaluators should yield to active conversations.
+        if chat_id in self._active_tasks:
+            old_task = self._active_tasks[chat_id]
+            if not old_task.done():
+                # Chat is already being processed (likely by handle_user_message)
+                return
+
+        current_task = self._register_task(chat_id, source="silence_handler")
         try:
             chat = await self._load_chat(db, chat_id)
             if not chat:

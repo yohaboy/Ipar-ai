@@ -13,7 +13,8 @@ const Register = () => {
     gender: 'male',
     selected_agent_id: null,
     agent_name: '',
-    agent_age: 20
+    agent_age: 20,
+    agent_category: 'romantic'
   });
   const [templates, setTemplates] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -254,6 +255,26 @@ const Register = () => {
                     min="18"
                     required
                   />
+                </div>
+              </div>
+
+              <div className="input-group">
+                <label>Relationship Type</label>
+                <div className="category-selection">
+                  {[
+                    { id: 'romantic', label: 'Romantic', icon: '❤️' },
+                    { id: 'friend', label: 'Friend', icon: '🫂' },
+                    { id: 'supporter', label: 'Supporter', icon: '🛡️' }
+                  ].map(cat => (
+                    <div
+                      key={cat.id}
+                      className={`category-chip ${formData.agent_category === cat.id ? 'selected' : ''}`}
+                      onClick={() => setFormData({ ...formData, agent_category: cat.id })}
+                    >
+                      <span className="cat-icon">{cat.icon}</span>
+                      <span className="cat-label">{cat.label}</span>
+                    </div>
+                  ))}
                 </div>
               </div>
 
@@ -577,6 +598,51 @@ const Register = () => {
         .text-sm { font-size: 13px; }
         .text-dim { color: var(--text-dim); }
         .mb-20 { margin-bottom: 20px; }
+
+        .category-selection {
+          display: grid;
+          grid-template-columns: repeat(3, 1fr);
+          gap: 12px;
+          margin-top: 4px;
+        }
+
+        .category-chip {
+          background: var(--bg-card);
+          border: 1px solid var(--border);
+          border-radius: 14px;
+          padding: 12px 8px;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          gap: 6px;
+          cursor: pointer;
+          transition: var(--transition);
+        }
+
+        .category-chip:hover {
+          background: var(--bg-accent);
+          border-color: var(--text-dim);
+        }
+
+        .category-chip.selected {
+          background: rgba(99, 102, 241, 0.1);
+          border-color: var(--primary);
+          box-shadow: 0 0 15px var(--primary-glow);
+        }
+
+        .cat-icon {
+          font-size: 20px;
+        }
+
+        .cat-label {
+          font-size: 12px;
+          font-weight: 600;
+          color: var(--text-muted);
+        }
+
+        .category-chip.selected .cat-label {
+          color: var(--primary);
+        }
       ` }} />
     </div>
   );

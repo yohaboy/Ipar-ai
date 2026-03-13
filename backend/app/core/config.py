@@ -113,8 +113,8 @@ class Settings(BaseSettings):
     GROUP_AGENT_RESPONSE_PROBABILITY: float = 0.3  # When user not speaking
     GROUP_TURN_DELAY_MIN: float = 5.0  # seconds
     GROUP_TURN_DELAY_MAX: float = 10.0  # seconds
-    PERSONAL_TURN_DELAY_MIN: float = 10.0  # seconds
-    PERSONAL_TURN_DELAY_MAX: float = 20.0  # seconds
+    PERSONAL_TURN_DELAY_MIN: float = 5.0  # seconds
+    PERSONAL_TURN_DELAY_MAX: float = 15.0  # seconds
     MAX_CONSECUTIVE_AGENT_MESSAGES: int = 5 # Stop agent-to-agent chains after this
 
 

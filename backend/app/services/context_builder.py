@@ -174,6 +174,7 @@ class ContextBuilder:
             "- NEVER use the user's name in 1:1 chats. It's robotic.\n"
             "- Short posts only. Don't over-explain."
         )
+        print("THE PROMPT IS ", "\n\n".join(prompt_parts))
 
         return "\n\n".join(prompt_parts)
 

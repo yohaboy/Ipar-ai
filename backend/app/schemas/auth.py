@@ -1,7 +1,7 @@
 from typing import Literal
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from app.core.config import settings
-
+from app.models.agent import AgentCategory
 
 class UserRegister(BaseModel):
     email: EmailStr
@@ -16,6 +16,7 @@ class UserRegister(BaseModel):
     # User customizes the selected agent
     agent_name: str = Field(..., min_length=1, max_length=100)
     agent_age: int = Field(..., ge=18)
+    agent_category: AgentCategory = Field(default=AgentCategory.ROMANTIC)
     
     @field_validator("age")
     @classmethod

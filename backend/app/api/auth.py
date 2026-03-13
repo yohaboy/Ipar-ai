@@ -70,9 +70,11 @@ async def register(
         if template.id == user_data.selected_agent_id:
             name = user_data.agent_name
             age = user_data.agent_age
+            category = user_data.agent_category
         else:
             name = template.name
             age = random.randint(user_data.age, user_data.age + 4)
+            category = template.category
 
         pa = Agent(
             name=name,
@@ -82,7 +84,7 @@ async def register(
             is_personal_agent=True,
             is_group_agent=False,
             owner_user_id=user.id,
-            category=template.category,
+            category=category,
             affection_level=template.affection_level,
             playfulness=template.playfulness,
             emotional_sensitivity=template.emotional_sensitivity,

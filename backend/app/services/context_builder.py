@@ -128,7 +128,7 @@ class ContextBuilder:
                 "No generic questions about their day. Focus on the current vibe."
             )
 
-        prompt_parts = [speaker_lock]
+        prompt_parts = [speaker_lock, get_governing_prompt()]
 
         # 2. Identity rules
         identity_rules = (
@@ -153,14 +153,7 @@ class ContextBuilder:
 
         if category_prompt:
             personality_parts.append(category_prompt)
-
-        # Always include trait-based description
-        trait_description = self._generate_personality_description(agent)
-        personality_parts.append(f"PERSONALITY TRAITS:\n{trait_description}")
-
-        if agent.base_system_prompt:
-            personality_parts.append(f"ADDITIONAL CHARACTER INFO:\n{agent.base_system_prompt}")
-
+            
         prompt_parts.append("\n".join(personality_parts))
 
 

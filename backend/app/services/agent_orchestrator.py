@@ -136,10 +136,16 @@ class AgentOrchestrator:
                 participant, agent = agents_to_respond[0]
 
                 try:
-                    delay = random.uniform(
-                        settings.GROUP_TURN_DELAY_MIN,
-                        settings.GROUP_TURN_DELAY_MAX
-                    )
+                    if chat.chat_type == ChatType.PERSONAL:
+                        delay = random.uniform(
+                            settings.PERSONAL_TURN_DELAY_MIN,
+                            settings.PERSONAL_TURN_DELAY_MAX
+                        )
+                    else:
+                        delay = random.uniform(
+                            settings.GROUP_TURN_DELAY_MIN,
+                            settings.GROUP_TURN_DELAY_MAX
+                        )
                     logger.info(f"[Orchestrator] {agent.name} will respond in {delay:.1f}s")
                     await asyncio.sleep(delay)
 

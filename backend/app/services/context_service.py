@@ -211,9 +211,9 @@ class ContextService:
                     f"Current State: {json.dumps(participant.context_state or {})}\n"
                     f"Recent History:\n{history}\n\n"
                     f"Fields: my_perception_of_user, my_perception_of_other_agents, "
-                    f"recent_stances (list), my_commitments (list), emotional_reactions (list), "
                     f"emotional_tone_for_me, unresolved_for_me (list), "
-                    f"interest_signals (dict of topic→score, e.g. {{\"travel\": 0.8}})."
+                    f"interest_signals (dict of topic→score, e.g. {{\"travel\": 0.8}}), "
+                    f"short_term_summary (string — concise summary of the last 10 messages including key topics and vibe)."
                 )
 
                 current_model = model_manager.get_current_model()

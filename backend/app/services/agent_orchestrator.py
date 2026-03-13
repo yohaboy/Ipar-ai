@@ -161,14 +161,16 @@ class AgentOrchestrator:
                         user_id=chat.user_id
                     )
 
-                    # Build Collective Context for this agent
-                    collective_ctx_str = await context_service.generate_collective_context(
-                        chat=chat,
-                        recent_messages=recent_messages,
-                        agent=agent,
-                        user_id=chat.user_id,
-                        agent_interests=agent_interests
-                    )
+                    # Build Collective Context for this agent (GROUP CHATS ONLY)
+                    collective_ctx_str = None
+                    if chat.chat_type == ChatType.GROUP:
+                        collective_ctx_str = await context_service.generate_collective_context(
+                            chat=chat,
+                            recent_messages=recent_messages,
+                            agent=agent,
+                            user_id=chat.user_id,
+                            agent_interests=agent_interests
+                        )
 
                     # Get the existing Long-Term Context
                     long_term_context = await context_service.get_long_term_context(
@@ -409,13 +411,16 @@ class AgentOrchestrator:
         agent_interests = await identity_evolution_engine.get_agent_interests(
             db=db, agent_id=agent.id, user_id=chat.user_id
         )
-        collective_ctx_str = await context_service.generate_collective_context(
-            chat=chat,
-            recent_messages=recent_messages,
-            agent=agent,
-            user_id=chat.user_id,
-            agent_interests=agent_interests
-        )
+        # Collective Context (GROUP CHATS ONLY)
+        collective_ctx_str = None
+        if chat.chat_type == ChatType.GROUP:
+            collective_ctx_str = await context_service.generate_collective_context(
+                chat=chat,
+                recent_messages=recent_messages,
+                agent=agent,
+                user_id=chat.user_id,
+                agent_interests=agent_interests
+            )
         
         all_agents = [p.agent for p in chat.participants]
         participant = next(p for p in chat.participants if p.agent_id == agent.id)

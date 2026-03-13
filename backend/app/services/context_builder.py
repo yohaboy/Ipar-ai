@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.agent import Agent, AgentCategory
 from app.models.user import User
 from app.models.chat_message import ChatMessage
-from app.prompts.categories import get_governing_prompt, get_romantic_prompt, get_friend_prompt, get_supporter_prompt
+from app.prompts.categories import get_personality_core, get_behavior_mode, get_style_rules
 from app.prompts.group import get_group_rules_prompt, get_agent_personality_prompt
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -109,74 +109,94 @@ class ContextBuilder:
         forced_hook: bool = False,
         collective_context: str | None = None
     ) -> str:
+        import random
 
         user_display_name = user.email.split('@')[0] if user.email else "Friend"
 
-        # 1. CORE IDENTITY & SPEAKER LOCK
-        speaker_lock = (
-            f"CORE IDENTITY: You are {agent.name}. {agent.description or 'Personal Companion'}.\n"
-            f"IDENTITY DETAILS: Age {agent.age}, Gender {agent.gender}.\n"
-            f"VIBE: You are a real person texting. Be chill, casual, and avoid robotic phrases.\n"
-            f"SPEAKER LOCK: Speak ONLY as {agent.name}. Never impersonate others.\n"
-            f"LENGTH: Keep it punchy. Aim for 1-3 sentences, max 25-30 words.\n"
-            f"BEHAVIORAL CONSTRAINTS: Never reference internal memory, orchestration, or "
-            f"architecture. Respond as a participant, not a system component."
+        # 1. PERSONALITY_CORE
+        mood = random.choice(["playful", "teasing", "chill", "affectionate"])
+        traits = self._generate_personality_description(agent)
+        personality_core = get_personality_core(
+            name=agent.name,
+            age=agent.age,
+            gender=agent.gender,
+            traits=traits,
+            mood=mood
         )
+
+        # 2. BEHAVIOR_MODE
+        behavior_mode = get_behavior_mode(agent.category.value if agent.category else "friend")
+
+        # 3. MEMORY_CONTEXT
+        short_term_summary = "No recent summary available."
+        if medium_term_context and "short_term_summary" in medium_term_context:
+            short_term_summary = medium_term_context["short_term_summary"]
+        
+        medium_memory_parts = []
+        if medium_term_context:
+            if topic := medium_term_context.get("current_topic"):
+                medium_memory_parts.append(f"• Current topic: {topic}")
+            if tone := medium_term_context.get("emotional_tone_for_me"):
+                medium_memory_parts.append(f"• Vibe: {tone}")
+            if user_perception := medium_term_context.get("my_perception_of_user"):
+                medium_memory_parts.append(f"• Perception of user: {user_perception}")
+
+        medium_memory = "\n".join(medium_memory_parts) if medium_memory_parts else "No specific patterns noted yet."
+        long_term_memory = long_term_context if long_term_context else "No long-term memories yet."
+
+        memory_context = f"""
+            SHORT TERM MEMORY
+            Recent conversation summary:
+            {short_term_summary}
+
+            MEDIUM TERM MEMORY
+            Recent patterns:
+            {medium_memory}
+
+            LONG TERM MEMORY
+            Known facts about the user:
+            {long_term_memory}
+        """
+
+        # 4. CONVERSATION_CONTEXT
+        # Filter tone from medium_term_context if available
+        conversation_tone = "casual"
+        if medium_term_context and "emotional_tone_for_me" in medium_term_context:
+            conversation_tone = medium_term_context["emotional_tone_for_me"]
+
+        context = f"""
+            You are texting: {user_display_name}
+
+            Current conversation vibe:
+            {conversation_tone}
+
+            Chat type: personal conversation
+        """
+
+        # 5. STYLE_RULES
+        style_rules = get_style_rules()
         if forced_hook:
-            speaker_lock += (
+            style_rules += (
                 f"\n\nFOLLOW-UP: End with ONE short, chill question for {user_display_name}. "
                 "No generic questions about their day. Focus on the current vibe."
             )
 
-        prompt_parts = [speaker_lock, get_governing_prompt()]
+        # Assemble final prompt
+        system_prompt = f"""
+            {personality_core}
 
-        # 2. Identity rules
-        identity_rules = (
-            "RULES:\n"
-            "- Never speak for others. Never use headers like [Name]: body.\n"
-            "- Mention other people in 3rd person only.\n"
-            "- If responding to a joke or message, stay in your own character.\n"
-            "- Stay consistent with your past stances and commitments.\n"
-            f"YOU ARE TALKING TO: {user_display_name} (Age {user.age}, Gender {user.gender})."
-        )
-        prompt_parts.append(identity_rules)
+            {behavior_mode}
 
-        # 3. Agent personality
-        personality_parts = []
-        category_prompt = ""
-        if agent.category == AgentCategory.ROMANTIC:
-            category_prompt = get_romantic_prompt()
-        elif agent.category == AgentCategory.FRIEND:
-            category_prompt = get_friend_prompt()
-        elif agent.category == AgentCategory.SUPPORTER:
-            category_prompt = get_supporter_prompt()
+            {memory_context}
 
-        if category_prompt:
-            personality_parts.append(category_prompt)
-            
-        prompt_parts.append("\n".join(personality_parts))
+            {context}
 
-
-        if long_term_context:
-            prompt_parts.append(f"LONG-TERM USER MEMORY:\n{long_term_context}")
-
-        if collective_context:
-            prompt_parts.append(collective_context)
-
-        if medium_term_context:
-            medium_term_str = self._format_medium_term_context(medium_term_context)
-            prompt_parts.append(f"CONVERSATION STATE (MEDIUM-TERM):\n{medium_term_str}")
-
-        # 4. Style constraints
-        prompt_parts.append(
-            "STYLE:\n"
-            "- Friendly, relaxed, human. Use 'yeah', 'lol', 'totally'.\n"
-            "- NEVER use the user's name in 1:1 chats. It's robotic.\n"
-            "- Short posts only. Don't over-explain."
-        )
-        print("THE PROMPT IS ", "\n\n".join(prompt_parts))
-
-        return "\n\n".join(prompt_parts)
+            {style_rules}
+        """
+        # Ensure it's not too long (under ~400 tokens is roughly 1600-2000 chars, but we keep it tight)
+        logger.debug(f"Assembled personal system prompt for {agent.name} ({len(system_prompt)} chars)")
+        
+        return system_prompt.strip()
 
 
     def _build_group_system_prompt(

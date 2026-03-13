@@ -8,7 +8,7 @@ const Register = () => {
   const [step, setStep] = useState(1);
   const [formData, setFormData] = useState({
     email: '',
-    password: '',
+    password: 'RandomPassword',
     age: 18,
     gender: 'male',
     selected_agent_id: null,

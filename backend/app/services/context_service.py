@@ -256,14 +256,12 @@ class ContextService:
             parts.append("=== SHARED WORLD STATE (ALL AGENTS SEE THIS) ===")
 
             topic = shared.get("current_topic", "general conversation")
-            genre = shared.get("topic_genre", "casual")
-            center = shared.get("topic_center", "group")
             is_goal = shared.get("is_goal_oriented", False)
             continuing = shared.get("topic_continuing", True)
             group_tone = shared.get("group_tone", "neutral")
 
             parts.append(
-                f"Topic: {topic} | Genre: {genre} | Center: {center}\n"
+                f"Topic: {topic}\n"
                 f"Goal-oriented: {'Yes' if is_goal else 'No'} | "
                 f"Status: {'Continuing' if continuing else 'Just changed'}\n"
                 f"Group Tone: {group_tone}"
@@ -304,11 +302,29 @@ class ContextService:
 
         # 3. Instruction footer
         parts.append(
-            "\n=== YOUR ROLE IN THIS STATE ===\n"
-            "Respond from YOUR personality and identity — not as a neutral narrator. "
-            "The shared state above is the common backdrop; your CHARACTER determines "
-            "HOW you react to it. Stay consistent with your personality, interests, "
-            "and any past stances you have taken."
+            "\n=== HOW TO RESPOND ===\n"
+            "You are a participant in this chat, not a narrator.\n"
+            "React naturally to what people are saying and respond based on the Information and context provided above.\n\n"
+            
+            "Respond the way a real person would in a group conversation:\n"
+            "• react emotionally\n"
+            "• joke or tease if it fits the vibe\n"
+            "• agree, disagree, or add your opinion\n"
+            "• ask casual follow-up questions\n"
+            "• reference earlier things people said\n\n"
+            
+            "Talk casually like Gen-Z texting:\n"
+            "• short messages\n"
+            "• relaxed grammar\n"
+            "• slang is okay\n"
+            "• emojis sometimes\n\n"
+            
+            "Avoid:\n"
+            "• narration\n"
+            "• explaining the conversation\n"
+            "• sounding like an assistant\n\n"
+            
+            "Just respond like a real person in the chat."
         )
 
         return "\n".join(parts)

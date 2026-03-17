@@ -25,6 +25,14 @@ logger = get_logger(__name__)
 class AgentOrchestrator:
     # Track active orchestration tasks per chat to allow interruption
     _active_tasks: Dict[int, asyncio.Task] = {}
+    
+    GROUP_INDICATORS = [
+        "everyone", "everybody", "guys", "all of you", "all y'all", "you all", 
+        "team", "group", "anyone", "anybody", "folks", "people", "friends", 
+        "you both", "both of you", "crew", "squad", "y'all", "everyone here",
+        "each of you", "this group", "gang", "fellows", "citizens", "all"
+    ]
+
 
     def _register_task(self, chat_id: int, source: str = "unknown"):
         """Register current task and cancel any existing task for this chat."""
@@ -569,14 +577,14 @@ class AgentOrchestrator:
             )
 
         # Determine max responders
-        group_indicators = ["everyone", "guys", "all", "team", "you both", "you all"]
         is_group_directed = (
             triggering_message
             and any(
                 word in triggering_message.content.lower()
-                for word in group_indicators
+                for word in self.GROUP_INDICATORS
             )
         )
+
         max_responders = 2 if is_group_directed else 1
 
         responders = []
@@ -632,9 +640,9 @@ class AgentOrchestrator:
         if is_human_message:
             score += 0.15
 
-        group_indicators = ["everyone", "guys", "all", "team", "you all"]
-        if any(w in content_lower for w in group_indicators):
+        if any(w in content_lower for w in self.GROUP_INDICATORS):
             score += 0.1
+
 
         if is_direct_address:
             score += 0.6

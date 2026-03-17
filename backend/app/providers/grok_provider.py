@@ -1,6 +1,5 @@
-"""Grok (X.AI) LLM provider implementation."""
 from typing import List, Dict
-from openai import AsyncOpenAI  # Grok uses OpenAI-compatible API
+from openai import AsyncOpenAI
 from app.providers.base import BaseLLMProvider
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -8,9 +7,7 @@ from app.core.logging import get_logger
 logger = get_logger(__name__)
 
 
-class GrokProvider(BaseLLMProvider):
-    """Grok (X.AI) implementation of LLM provider."""
-    
+class GrokProvider(BaseLLMProvider):    
     def __init__(self):
         self.client = AsyncOpenAI(
             api_key=settings.GROK_API_KEY,
@@ -27,11 +24,10 @@ class GrokProvider(BaseLLMProvider):
         top_p: float = 1.0,
         **kwargs
     ) -> str:
-        """Generate response using Grok API."""
+    
         if not self.client:
             raise ValueError("Grok client not initialized. Check GROK_API_KEY.")
-        
-        # Try primary model first, then fallbacks
+            
         models_to_try = [self.model] + self.fallback_models
         
         for model in models_to_try:

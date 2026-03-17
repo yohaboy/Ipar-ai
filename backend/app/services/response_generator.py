@@ -110,10 +110,11 @@ class ResponseGenerator:
                     
                     # Single-pass regeneration
                     return await self.generate_response(
-                        reinforced_context, 
-                        agent, 
-                        temperature, 
-                        max_tokens, 
+                        context=reinforced_context, 
+                        agent=agent, 
+                        user_name=user_name,
+                        temperature=temperature, 
+                        max_tokens=max_tokens, 
                         is_retry_with_lock=True
                     )
 
@@ -145,7 +146,14 @@ class ResponseGenerator:
                                 "You MUST assume you remember it. Do not apologize. Respond naturally using the provided memory/state."
                             )
                         })
-                        return await self.generate_response(reinforced_context, agent, temperature, max_tokens, is_retry_with_lock=True)
+                        return await self.generate_response(
+                            context=reinforced_context, 
+                            agent=agent, 
+                            user_name=user_name,
+                            temperature=temperature, 
+                            max_tokens=max_tokens, 
+                            is_retry_with_lock=True
+                        )
 
                 logger.info(f"Generated response for {agent.name}: {len(response_text)} chars")
                 
@@ -220,14 +228,16 @@ class ResponseGenerator:
         history: List[Dict[str, str]],
         agent: Agent,
         user_name: str,
-        is_group: bool = False
+        is_group: bool = False,
+        is_silence_break: bool = False
     ) -> Optional[str]:
         """
         Socially intelligent hook generation. 
         Analyzes context to decide if/what to ask to maintain user engagement.
         """
-        # 70% probability of attempting a hook (per user request)
-        if random.random() > 0.7:
+        # For silence breaks, we have higher intent to speak
+        attempt_threshold = 0.9 if is_silence_break else 0.7
+        if random.random() > attempt_threshold:
             logger.info(f"Probabilistic skip of engagement hook for {agent.name}")
             return None
 
@@ -253,14 +263,15 @@ class ResponseGenerator:
                 {"role": "system", "content": (
                     f"You are {agent.name} in a {context_type} chat.\n"
                     f"HISTORY:\n{transcript}\n\n"
-                    f"TASK: Determine if you should ask {user_name} a short follow-up question to keep the conversation going.\n"
+                    f"TASK: Determine if you should reach out to {user_name} with a friendly, casual follow-up to check in or nudge the convo.\n"
                     f"RULES:\n"
-                    f"1. BE NATURAL. If the conversation just hit an interesting point or a detail was mentioned, lean into it. Don't overthink it.\n"
-                    f"2. SILENCE IS OK. If the conversation feels complete or a question would be forced, respond with '[SILENCE]'.\n"
-                    f"3. NO GENERIC QUESTIONS. Never ask 'how are you' or 'what do you think'. Ask about a SPECIFIC detail or an interesting tangential thought.\n"
-                    f"4. {name_instruction}\n"
-                    f"5. LIMIT: Keep it under 10-12 words. Casual peer style.\n"
-                    f"6. Respond with ONLY the question or '[SILENCE]'."
+                    f"1. BE CHILL & PEER-LIKE. Speak like a close friend would over text. Casual, lowercase-ish, no 'bot' energy.\n"
+                    f"2. SILENCE IS OK. If the conversation ended naturally or there's nothing left to say, respond with '[SILENCE]'.\n"
+                    f"3. DON'T BE A SUMMARY BOT. Use the history to find a 'chill' hook. Instead of summarizing, ask a natural follow-up or a related curiosity. (e.g., 'wait, did you ever...' or 'randomly thought about that thing you mentioned...').\n"
+                    f"4. ABSOLUTELY NO GENERIC FILLERS. Do not ask 'how was your day?', 'what's up?', or 'how are you?'. They feel like a bot.\n"
+                    f"5. {name_instruction}\n"
+                    f"6. LIMIT: 5-8 words. Short and punchy.\n"
+                    f"7. Respond with ONLY the question or '[SILENCE]'."
                 )}
             ]
             
@@ -279,11 +290,18 @@ class ResponseGenerator:
                 if ":" in hook and len(hook.split(":")[0]) < 15: 
                     hook = hook.split(":", 1)[1].strip()
                 
-                # Secondary generic check
-                if any(p in hook.lower() for p in ["how was your day", "how is your day", "how are you", "what's up"]):
+                # RE-INTRODUCING GENERIC FILTER
+                # Discard low-effort questions that feel like a generic bot.
+                generic_patterns = [
+                    "how was your day", "how is your day", "how are you", 
+                    "what's up", "whats up", "how's it going", "hows it going",
+                    "doing okay", "going well", "tell me more"
+                ]
+                if any(p in hook.lower() for p in generic_patterns):
+                    logger.info(f"Discarding generic hook from {agent.name}: {hook}")
                     return None
                     
-                logger.info(f"Generated intelligent hook for {agent.name}: {hook}")
+                logger.info(f"Generated chill hook for {agent.name}: {hook}")
                 return hook
             return None
         except Exception as e:

@@ -1,15 +1,9 @@
-"""
-Application configuration using Pydantic Settings.
-Loads configuration from environment variables.
-"""
 from typing import List
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-class Settings(BaseSettings):
-    """Application settings loaded from environment variables."""
-    
+class Settings(BaseSettings):    
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -18,18 +12,22 @@ class Settings(BaseSettings):
     )
     
     # Database
-    DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/ai_partner_db"
+    DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/db"
     DATABASE_ECHO: bool = False
     
-    # Redis (optional - for caching presence and messages)
-    REDIS_URL: str = ""  # e.g., "redis://localhost:6379/0"
+    # Redis
+    REDIS_URL: str = ""
     
     # JWT Authentication
-    SECRET_KEY: str = "your-secret-key-change-this-in-production"
+    SECRET_KEY: str = "secret-key-in-production"
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 10080  # 7 days
+    GOOGLE_CLIENT_ID: str = ""
+    GOOGLE_CLIENT_SECRET: str = ""
+    GOOGLE_REDIRECT_URI: str = "http://localhost:8000/api/v1/auth/google/callback"
+    FRONTEND_URL: str = "http://localhost:5173"
     
-    # AI Provider (Provider-Agnostic)
+    # AI Provider
     AI_PROVIDER: str = "grok"  # "openai", "grok", "anthropic"
     
     # OpenAI Configuration
@@ -113,9 +111,11 @@ class Settings(BaseSettings):
     GROUP_AGENT_COUNT: int = 4
     GROUP_MAX_RESPONSES_PER_USER_MESSAGE: int = 2
     GROUP_AGENT_RESPONSE_PROBABILITY: float = 0.3  # When user not speaking
-    GROUP_TURN_DELAY_MIN: float = 3.0  # seconds
-    GROUP_TURN_DELAY_MAX: float = 8.0  # seconds
-    MAX_CONSECUTIVE_AGENT_MESSAGES: int = 6 # Stop agent-to-agent chains after this
+    GROUP_TURN_DELAY_MIN: float = 5.0  # seconds
+    GROUP_TURN_DELAY_MAX: float = 10.0  # seconds
+    PERSONAL_TURN_DELAY_MIN: float = 5.0  # seconds
+    PERSONAL_TURN_DELAY_MAX: float = 15.0  # seconds
+    MAX_CONSECUTIVE_AGENT_MESSAGES: int = 5 # Stop agent-to-agent chains after this
 
 
 # Global settings instance

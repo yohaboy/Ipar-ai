@@ -1,4 +1,3 @@
-"""Message receipt model for delivery and read tracking."""
 from sqlalchemy import Column, BigInteger, Integer, DateTime, ForeignKey, UniqueConstraint
 from sqlalchemy.orm import relationship
 from datetime import datetime
@@ -9,7 +8,6 @@ from app.db.base_class import Base
 class MessageReceipt(Base):
     """
     Tracks message delivery and read status for each participant.
-    Enables Telegram-like double-check (delivered) and blue-check (read) indicators.
     """
     __tablename__ = "message_receipts"
 
@@ -21,8 +19,8 @@ class MessageReceipt(Base):
     agent_id = Column(Integer, ForeignKey("agents.id", ondelete="CASCADE"), nullable=True)
     
     # Delivery and read timestamps
-    delivered_at = Column(DateTime, nullable=True)  # When message was delivered to client
-    read_at = Column(DateTime, nullable=True)  # When user/agent read the message
+    delivered_at = Column(DateTime, nullable=True)
+    read_at = Column(DateTime, nullable=True)
     
     # Relationships
     message = relationship("ChatMessage", back_populates="receipts")

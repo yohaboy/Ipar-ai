@@ -1,24 +1,3 @@
-"""
-Context Service — Tiered Context Management.
-
-Implements the three-tier memory architecture defined in the
-Multi-Agent Conversational Orchestration Architecture spec:
-
-  A. Short-Term Memory (Working Context)
-     - Last 2 messages per agent + user
-     - Current topic, topic genre, topic center
-     - Goal-oriented flag, continuing/changing flag
-
-  B. Long-Term Memory (Persistent Identity Context)
-     - Per-agent personality base, interests, interest thresholds
-     - Summarized conversation history, major interaction events
-
-  C. Collective Context Generator
-     - Pre-response summarized state merging STM + relevant LTM
-     - All agents share this world-state view
-     - Each agent responds from its own identity perspective
-"""
-
 from typing import List, Dict, Any, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_
@@ -37,21 +16,12 @@ logger = get_logger(__name__)
 
 
 class ContextService:
-    """
-    Service for managing tiered context (Short, Medium, Long-Term).
-    Handles persistence, updates, and the Collective Context Generator.
-    """
-
     def __init__(self, db: AsyncSession):
         self.db = db
         self.client = openai.AsyncOpenAI(
             api_key=settings.GROK_API_KEY,
             base_url=settings.GROK_BASE_URL
         )
-
-    # -----------------------------------------------------------------------
-    # LONG-TERM MEMORY (Persistent Identity Context — Spec §B)
-    # -----------------------------------------------------------------------
 
     async def get_long_term_context(self, user_id: int, agent_id: int) -> str:
         """Fetch and format long-term memories for a user/agent pair."""
@@ -84,13 +54,9 @@ class ContextService:
     async def trigger_long_term_memory_update(
         self, user_id: int, agent_id: int, message_content: str
     ):
-        """
-        Extract user info from message.
-        Skip short chatty messages (< 40 chars).
-        """
+
         if len(message_content) < 40:
             return
-
         try:
             extraction_prompt = (
                 f"Extract facts/preferences (JSON list). Message: \"{message_content}\"\n"
@@ -160,28 +126,11 @@ class ContextService:
         except Exception as e:
             logger.error(f"Error in long-term memory update: {e}")
 
-    # -----------------------------------------------------------------------
-    # SHORT-TERM MEMORY / SHARED GROUP CONTEXT (Spec §A + §C)
-    # -----------------------------------------------------------------------
 
     async def update_shared_group_context(
         self, chat: Chat, recent_messages: List[ChatMessage]
     ):
-        """
-        Update the shared group context state (Short-Term Memory + Collective Context).
 
-        STM schema per spec §A:
-          - last 2 messages per sender (handled at prompt-build time)
-          - current_topic: str
-          - topic_genre: "casual" | "debate" | "goal-driven" | "emotional" | "random"
-          - topic_center: who/what is being discussed
-          - is_goal_oriented: bool
-          - topic_continuing: bool (vs. topic just changed)
-          - active_topics: list of rich topic objects
-          - group_tone: str
-          - active_threads: list of open questions/threads
-          - major_events: list of recent conflict/alliance/significant moments
-        """
         # Update every 5 messages OR on first call
         if not chat.context_state or (
             recent_messages and len(recent_messages) > 0 and
@@ -240,26 +189,10 @@ class ContextService:
             except Exception as e:
                 logger.error(f"Failed to update shared context: {e}")
 
-    # -----------------------------------------------------------------------
-    # AGENT MEDIUM-TERM / PERSONAL PERSPECTIVE (per-agent STM)
-    # -----------------------------------------------------------------------
-
     async def update_agent_medium_term_context(
         self, participant: ChatParticipant, recent_messages: List[ChatMessage]
     ):
-        """
-        Update each agent's personal perspective (medium-term context).
 
-        Fields per spec §A (per-agent view):
-          - my_perception_of_user
-          - my_perception_of_other_agents
-          - recent_stances (list)
-          - my_commitments (list)
-          - emotional_reactions (list)
-          - emotional_tone_for_me
-          - unresolved_for_me (list)
-          - interest_signals (dict — topics I'm drawn to right now)
-        """
         if not participant.context_state or (
             recent_messages and len(recent_messages) > 0 and
             recent_messages[-1].id % 5 == 0
@@ -278,9 +211,9 @@ class ContextService:
                     f"Current State: {json.dumps(participant.context_state or {})}\n"
                     f"Recent History:\n{history}\n\n"
                     f"Fields: my_perception_of_user, my_perception_of_other_agents, "
-                    f"recent_stances (list), my_commitments (list), emotional_reactions (list), "
                     f"emotional_tone_for_me, unresolved_for_me (list), "
-                    f"interest_signals (dict of topic→score, e.g. {{\"travel\": 0.8}})."
+                    f"interest_signals (dict of topic→score, e.g. {{\"travel\": 0.8}}), "
+                    f"short_term_summary (string — concise summary of the last 10 messages including key topics and vibe)."
                 )
 
                 current_model = model_manager.get_current_model()
@@ -305,9 +238,6 @@ class ContextService:
             except Exception as e:
                 logger.error(f"Failed to update agent medium-term context: {e}")
 
-    # -----------------------------------------------------------------------
-    # COLLECTIVE CONTEXT GENERATOR (Spec §C)
-    # -----------------------------------------------------------------------
 
     async def generate_collective_context(
         self,
@@ -317,16 +247,7 @@ class ContextService:
         user_id: int,
         agent_interests: Optional[List[Dict]] = None
     ) -> str:
-        """
-        Generate the Collective Context block for a specific agent.
 
-        Per spec §C:
-        - Merges STM (shared group context) + relevant LTM (agent's interests/memories)
-        - All agents receive the same shared world-state baseline.
-        - Each agent's response is then shaped by its own identity perspective.
-
-        Returns a formatted context string to inject into system prompts.
-        """
         parts = []
 
         # 1. Shared world-state (from STM)
@@ -392,17 +313,8 @@ class ContextService:
 
         return "\n".join(parts)
 
-    # -----------------------------------------------------------------------
-    # SILENCE DETECTION — Topic Momentum
-    # -----------------------------------------------------------------------
 
     def compute_topic_momentum(self, shared_context: Optional[Dict]) -> float:
-        """
-        Compute topic momentum score (0.0–1.0) to decide whether an agent
-        should spontaneously re-engage during silence.
-
-        High momentum = topic has unresolved threads = agent may speak.
-        """
         if not shared_context:
             return 0.0
 
@@ -412,18 +324,15 @@ class ContextService:
         threads = shared_context.get("active_threads", [])
         score += min(0.4, len(threads) * 0.1)
 
-        # Active topics with open questions
         active_topics = shared_context.get("active_topics", [])
         for t in active_topics:
             if isinstance(t, dict):
                 unresolved = t.get("unresolved_questions", [])
                 score += min(0.1, len(unresolved) * 0.05)
 
-        # Goal-oriented conversations retain momentum longer
         if shared_context.get("is_goal_oriented"):
             score += 0.2
 
-        # Debate/emotional genres have higher momentum
         genre = shared_context.get("topic_genre", "casual")
         if genre in ("debate", "emotional", "goal-driven"):
             score += 0.15
@@ -432,12 +341,8 @@ class ContextService:
 
         return min(1.0, score)
 
-    # -----------------------------------------------------------------------
-    # HELPERS
-    # -----------------------------------------------------------------------
 
     def _clean_json_content(self, content: str) -> str:
-        """Extract JSON from LLM output, handling markdown fences and extra text."""
         content = content.strip()
 
         start = content.find('{')

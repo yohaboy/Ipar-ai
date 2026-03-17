@@ -1,4 +1,3 @@
-"""User database model."""
 from datetime import datetime
 from typing import TYPE_CHECKING
 from sqlalchemy import Integer, String, DateTime, CheckConstraint, Boolean, JSON
@@ -14,18 +13,17 @@ if TYPE_CHECKING:
     from app.models.memory import LongTermMemory, EpisodicMemory
 
 
-class User(Base):
-    """User model with age validation, authentication, and onboarding."""
-    
+class User(Base):    
     __tablename__ = "users"
     
     # Primary fields
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     email: Mapped[str] = mapped_column(String, unique=True, index=True, nullable=False)
-    hashed_password: Mapped[str] = mapped_column(String, nullable=False)
+    hashed_password: Mapped[str | None] = mapped_column(String, nullable=True)
+    google_id: Mapped[str | None] = mapped_column(String, unique=True, index=True, nullable=True)
     
     # Profile
-    gender: Mapped[str] = mapped_column(String(20), nullable=False)  # "male", "female", "other"
+    gender: Mapped[str] = mapped_column(String(20), nullable=False)  # "male", "female"
     age: Mapped[int] = mapped_column(Integer, nullable=False)
     
     # Onboarding

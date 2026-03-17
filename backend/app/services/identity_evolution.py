@@ -1,20 +1,3 @@
-"""
-Identity Evolution Service.
-
-Implements the Identity Evolution component of the Multi-Agent Conversational
-Orchestration Architecture. Agents accumulate interest weights over repeated
-topic exposures, high-emotion moments, and conflict/alliance events. When
-interest thresholds are crossed, personality traits subtly adapt — resulting
-in gradual, believable identity drift.
-
-Architecture Spec Reference:
-  Section 6 — Identity Evolution
-  - Agents update internal interest weights when a topic repeats, emotional
-    intensity is high, or conflict/alignment occurs.
-  - If interest thresholds are crossed, personality may subtly adapt.
-  - Evolution must be gradual and believable.
-"""
-
 import json
 from typing import Dict, List, Optional, Any
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,25 +10,7 @@ from app.core.logging import get_logger
 logger = get_logger(__name__)
 
 
-# ---------------------------------------------------------------------------
-# Interest Weights Schema
-# ---------------------------------------------------------------------------
-# Stored as JSON on agent.base_system_prompt context OR as LongTermMemory records
-# of type AGENT_INTEREST. This service uses LongTermMemory to remain schema-free.
-#
-# Each record: { topic: str, weight: float (0.0–1.0), exposure_count: int }
-# ---------------------------------------------------------------------------
-
 class IdentityEvolutionEngine:
-    """
-    Manages the gradual identity evolution of AI agents.
-
-    Key responsibilities:
-    1. Track per-agent, per-topic INTEREST WEIGHTS.
-    2. Detect threshold crossings and trigger personality adaptation.
-    3. Save PersonalitySnapshots for audit and rollback.
-    4. Ensure all changes are gradual (PERSONALITY_EVOLUTION_RATE).
-    """
 
     # Thresholds
     INTEREST_HIGH_THRESHOLD = 0.75     # Agent becomes strongly interested
@@ -71,11 +36,7 @@ class IdentityEvolutionEngine:
         alliance_detected: bool,
         topic_is_repeat: bool,
     ) -> Dict[str, Any]:
-        """
-        Process a single conversation turn for identity evolution.
 
-        Returns a dict describing what evolution (if any) occurred.
-        """
         evolution_report = {
             "agent_id": agent.id,
             "agent_name": agent.name,
@@ -162,9 +123,6 @@ class IdentityEvolutionEngine:
             logger.error(f"Identity evolution error for {agent.name}: {e}", exc_info=True)
             return evolution_report
 
-    # ------------------------------------------------------------------
-    # Interest Weight Storage (using LongTermMemory with AGENT_INTEREST)
-    # ------------------------------------------------------------------
 
     async def _get_interest_weight(
         self, db: AsyncSession, agent_id: int, user_id: int, topic: str
@@ -203,7 +161,7 @@ class IdentityEvolutionEngine:
         weight: float,
         exposure_count: int
     ):
-        """Upsert interest weight record."""
+ 
         content = f"TOPIC:{topic}|W:{weight:.4f}|E:{exposure_count}"
 
         result = await db.execute(
@@ -233,9 +191,6 @@ class IdentityEvolutionEngine:
             )
             db.add(new_record)
 
-    # ------------------------------------------------------------------
-    # Personality Adaptation
-    # ------------------------------------------------------------------
 
     async def _apply_personality_drift(
         self,
@@ -351,8 +306,4 @@ class IdentityEvolutionEngine:
                 continue
         return interests
 
-
-# ---------------------------------------------------------------------------
-# Module-level singleton
-# ---------------------------------------------------------------------------
 identity_evolution_engine = IdentityEvolutionEngine()

@@ -1,4 +1,3 @@
-"""Agent database model - represents AI personalities."""
 from datetime import datetime
 from typing import TYPE_CHECKING
 from sqlalchemy import Integer, String, Float, Boolean, DateTime, Text, ForeignKey, Enum as SQLEnum
@@ -16,25 +15,20 @@ if TYPE_CHECKING:
 
 
 class AgentCategory(str, enum.Enum):
-    """Agent category types."""
     ROMANTIC = "romantic"
     FRIEND = "friend"
     SUPPORTER = "supporter"
 
 
 class GroupPersonalityType(str, enum.Enum):
-    """Group agent personality types."""
     LEADER = "leader"
     EMOTIONAL = "emotional"
     LOGICAL = "logical"
     PLAYFUL = "playful"
+    SUPPORTER = "supporter"
 
 
 class Agent(Base):
-    """
-    AI Agent - represents a distinct AI personality.
-    Can be a personal agent (1:1 with user) or a group agent.
-    """
     __tablename__ = "agents"
 
     # Primary fields
@@ -133,7 +127,6 @@ class Agent(Base):
         return f"<Agent {self.name} ({self.gender}, {agent_type})>"
     
     def to_dict(self) -> dict:
-        """Convert to dictionary for API responses."""
         return {
             "id": self.id,
             "name": self.name,

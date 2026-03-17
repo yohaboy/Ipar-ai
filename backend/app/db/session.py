@@ -1,10 +1,6 @@
-"""
-Database session management with SQLAlchemy 2.0 async engine.
-"""
 from typing import AsyncGenerator
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
 from .base_class import Base
-
 from app.core.config import settings
 
 
@@ -27,14 +23,7 @@ AsyncSessionLocal = async_sessionmaker(
     autoflush=False,
 )
 
-# Base dependency moved to top-level imports
-
-
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
-    """
-    Dependency to get database session.
-    Yields an async session and ensures it's closed after use.
-    """
     async with AsyncSessionLocal() as session:
         try:
             yield session

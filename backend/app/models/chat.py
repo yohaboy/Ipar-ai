@@ -1,4 +1,3 @@
-"""Chat model - represents conversations."""
 from datetime import datetime
 from typing import TYPE_CHECKING
 from sqlalchemy import Integer, String, Boolean, DateTime, ForeignKey, Enum as SQLEnum, ARRAY, JSON
@@ -14,16 +13,11 @@ if TYPE_CHECKING:
 
 
 class ChatType(str, enum.Enum):
-    """Chat types."""
-    PERSONAL = "personal"  # 1:1 with a single agent
-    GROUP = "group"  # Multiple agents + user
+    PERSONAL = "personal"
+    GROUP = "group"
 
 
 class Chat(Base):
-    """
-    Represents a conversation.
-    Can be personal (1:1 with agent) or group (multiple agents).
-    """
     __tablename__ = "chats"
 
     # Primary fields
@@ -82,7 +76,6 @@ class Chat(Base):
         return f"<Chat {self.id} type={self.chat_type.value} user_id={self.user_id}>"
     
     def to_dict(self) -> dict:
-        """Convert to dictionary for API responses."""
         return {
             "id": self.id,
             "user_id": self.user_id,

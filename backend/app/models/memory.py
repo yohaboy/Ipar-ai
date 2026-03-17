@@ -1,4 +1,3 @@
-"""Memory models - for agent learning and personality evolution."""
 from datetime import datetime
 from typing import TYPE_CHECKING
 from sqlalchemy import Integer, String, Float, DateTime, ForeignKey, Text, Enum as SQLEnum, ARRAY
@@ -13,7 +12,6 @@ if TYPE_CHECKING:
 
 
 class MemoryType(str, enum.Enum):
-    """Types of long-term memories."""
     FACT = "FACT"
     PREFERENCE = "PREFERENCE"
     EMOTIONAL_PATTERN = "EMOTIONAL_PATTERN"
@@ -23,10 +21,6 @@ class MemoryType(str, enum.Enum):
 
 
 class LongTermMemory(Base):
-    """
-    Long-term memory storage for agents.
-    Stores facts, preferences, and patterns about users.
-    """
     __tablename__ = "long_term_memories"
 
     # Primary fields
@@ -69,10 +63,6 @@ class LongTermMemory(Base):
 
 
 class EpisodicMemory(Base):
-    """
-    Episodic memory storage for important moments.
-    Stores significant events and emotional milestones.
-    """
     __tablename__ = "episodic_memories"
 
     # Primary fields
@@ -111,10 +101,6 @@ class EpisodicMemory(Base):
 
 
 class PersonalitySnapshot(Base):
-    """
-    Personality trait snapshots over time.
-    Tracks how agent personality evolves.
-    """
     __tablename__ = "personality_snapshots"
 
     # Primary fields

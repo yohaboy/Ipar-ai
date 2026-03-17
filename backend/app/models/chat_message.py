@@ -1,4 +1,3 @@
-"""Chat message model."""
 from datetime import datetime
 from typing import TYPE_CHECKING
 from sqlalchemy import Integer, String, Boolean, DateTime, ForeignKey, Text, Enum as SQLEnum
@@ -15,16 +14,11 @@ if TYPE_CHECKING:
 
 
 class MessageType(str, enum.Enum):
-    """Message types."""
     TEXT = "text"
     SYSTEM = "system"
 
 
 class ChatMessage(Base):
-    """
-    Represents a message in a chat.
-    Can be sent by a user or an agent.
-    """
     __tablename__ = "chat_messages"
 
     # Primary fields
@@ -96,7 +90,6 @@ class ChatMessage(Base):
         return f"<ChatMessage {self.id} from {sender} in chat {self.chat_id}>"
     
     def to_dict(self) -> dict:
-        """Convert to dictionary for API responses."""
         return {
             "id": self.id,
             "chat_id": self.chat_id,

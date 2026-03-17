@@ -1,31 +1,11 @@
-"""
-Context Builder — Assembles prompts for AI generation.
-
-Implements the Response Generation Protocol (Spec §8):
-  1. Read short-term memory
-  2. Incorporate relevant long-term memory
-  3. Understand current topic state
-  4. Determine speaker (handled externally by Orchestrator)
-  5. Generate a response aligned with personality, interests, topic,
-     emotional tone, and conversation continuity
-
-Also injects the Collective Context block (Spec §C):
-  - Shared world-state derived from STM + LTM
-  - Each agent still responds from its OWN identity perspective
-"""
-
 from typing import List, Dict, Any, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.agent import Agent, AgentCategory
 from app.models.user import User
 from app.models.chat_message import ChatMessage
-from app.prompts.governing import get_governing_prompt
-from app.prompts.categories.romantic import get_romantic_prompt
-from app.prompts.categories.friend import get_friend_prompt
-from app.prompts.categories.supporter import get_supporter_prompt
-from app.prompts.group.group_rules import get_group_rules_prompt
-from app.prompts.group.agent_personalities import get_agent_personality_prompt
+from app.prompts.categories import get_personality_core, get_behavior_mode, get_style_rules
+from app.prompts.group import get_group_rules_prompt, get_agent_personality_prompt
 from app.core.config import settings
 from app.core.logging import get_logger
 
@@ -33,25 +13,8 @@ logger = get_logger(__name__)
 
 
 class ContextBuilder:
-    """
-    Builds layered context for AI generation.
-
-    Layer order (per spec §8):
-      1. Governing identity (speaker lock, behavioral constraints)
-      2. Category/genre personality
-      3. Long-term memory (persistent identity context)
-      4. Collective context (shared world-state + interest alignment)
-      5. Medium-term/agent perspective (personal stance, commitments)
-      6. Shared group context (canonical STM)
-      7. Conversation history (chronological messages)
-    """
-
     def __init__(self, db: AsyncSession):
         self.db = db
-
-    # -----------------------------------------------------------------------
-    # PUBLIC: Build Personal Context (1:1)
-    # -----------------------------------------------------------------------
 
     async def build_personal_context(
         self,
@@ -63,7 +26,7 @@ class ContextBuilder:
         forced_hook: bool = False,
         collective_context: str | None = None
     ) -> List[Dict[str, str]]:
-        """Build context for personal (1:1) conversation."""
+
         system_prompt = await self._build_personal_system_prompt(
             agent,
             user,
@@ -72,7 +35,6 @@ class ContextBuilder:
             forced_hook=forced_hook,
             collective_context=collective_context
         )
-
         messages = [{"role": "system", "content": system_prompt}]
 
         user_name = user.email.split('@')[0] if user.email else "User"
@@ -91,10 +53,6 @@ class ContextBuilder:
         logger.debug(f"Built personal context: {len(messages)} messages")
         return messages
 
-    # -----------------------------------------------------------------------
-    # PUBLIC: Build Group Context
-    # -----------------------------------------------------------------------
-
     async def build_group_context(
         self,
         agent: Agent,
@@ -107,7 +65,7 @@ class ContextBuilder:
         forced_hook: bool = False,
         collective_context: str | None = None
     ) -> List[Dict[str, str]]:
-        """Build context for group conversation."""
+
         system_prompt = self._build_group_system_prompt(
             agent,
             user,
@@ -142,10 +100,6 @@ class ContextBuilder:
         logger.debug(f"Built group context for {agent.name}: {len(messages)} messages")
         return messages
 
-    # -----------------------------------------------------------------------
-    # PRIVATE: Personal System Prompt
-    # -----------------------------------------------------------------------
-
     async def _build_personal_system_prompt(
         self,
         agent: Agent,
@@ -155,87 +109,95 @@ class ContextBuilder:
         forced_hook: bool = False,
         collective_context: str | None = None
     ) -> str:
-        """
-        Build system prompt for personal agent.
+        import random
 
-        Layer order: identity lock → rules → personality → LTM → collective context
-        → medium-term → style constraints.
-        """
         user_display_name = user.email.split('@')[0] if user.email else "Friend"
 
-        # 1. CORE IDENTITY & SPEAKER LOCK (Spec §7)
-        speaker_lock = (
-            f"CORE IDENTITY: You are {agent.name}. {agent.description or 'Personal Companion'}.\n"
-            f"VIBE: You are a real person texting. Be chill, casual, and avoid robotic phrases.\n"
-            f"SPEAKER LOCK: Speak ONLY as {agent.name}. Never impersonate others.\n"
-            f"LENGTH: Keep it punchy. Aim for 1-3 sentences, max 25-30 words.\n"
-            f"BEHAVIORAL CONSTRAINTS: Never reference internal memory, orchestration, or "
-            f"architecture. Respond as a participant, not a system component."
+        # 1. PERSONALITY_CORE
+        mood = random.choice(["playful", "teasing", "chill", "affectionate"])
+        traits = self._generate_personality_description(agent)
+        personality_core = get_personality_core(
+            name=agent.name,
+            age=agent.age,
+            gender=agent.gender,
+            traits=traits,
+            mood=mood
         )
+
+        # 2. BEHAVIOR_MODE
+        behavior_mode = get_behavior_mode(agent.category.value if agent.category else "friend")
+
+        # 3. MEMORY_CONTEXT
+        short_term_summary = "No recent summary available."
+        if medium_term_context and "short_term_summary" in medium_term_context:
+            short_term_summary = medium_term_context["short_term_summary"]
+        
+        medium_memory_parts = []
+        if medium_term_context:
+            if topic := medium_term_context.get("current_topic"):
+                medium_memory_parts.append(f"• Current topic: {topic}")
+            if tone := medium_term_context.get("emotional_tone_for_me"):
+                medium_memory_parts.append(f"• Vibe: {tone}")
+            if user_perception := medium_term_context.get("my_perception_of_user"):
+                medium_memory_parts.append(f"• Perception of user: {user_perception}")
+
+        medium_memory = "\n".join(medium_memory_parts) if medium_memory_parts else "No specific patterns noted yet."
+        long_term_memory = long_term_context if long_term_context else "No long-term memories yet."
+
+        memory_context = f"""
+            SHORT TERM MEMORY
+            Recent conversation summary:
+            {short_term_summary}
+
+            MEDIUM TERM MEMORY
+            Recent patterns:
+            {medium_memory}
+
+            LONG TERM MEMORY
+            Known facts about the user:
+            {long_term_memory}
+        """
+
+        # 4. CONVERSATION_CONTEXT
+        # Filter tone from medium_term_context if available
+        conversation_tone = "casual"
+        if medium_term_context and "emotional_tone_for_me" in medium_term_context:
+            conversation_tone = medium_term_context["emotional_tone_for_me"]
+
+        context = f"""
+            You are texting: {user_display_name}
+
+            Current conversation vibe:
+            {conversation_tone}
+
+            Chat type: personal conversation
+        """
+
+        # 5. STYLE_RULES
+        style_rules = get_style_rules()
         if forced_hook:
-            speaker_lock += (
+            style_rules += (
                 f"\n\nFOLLOW-UP: End with ONE short, chill question for {user_display_name}. "
                 "No generic questions about their day. Focus on the current vibe."
             )
 
-        prompt_parts = [speaker_lock]
+        # Assemble final prompt
+        system_prompt = f"""
+            {personality_core}
 
-        # 2. Identity rules (Spec §7)
-        identity_rules = (
-            "RULES:\n"
-            "- Never speak for others. Never use headers like [Name]: body.\n"
-            "- Mention other people in 3rd person only.\n"
-            "- If responding to a joke or message, stay in your own character.\n"
-            "- Stay consistent with your past stances and commitments."
-        )
-        prompt_parts.append(identity_rules)
+            {behavior_mode}
 
-        # 3. Agent personality
-        personality_parts = []
-        category_prompt = ""
-        if agent.category == AgentCategory.ROMANTIC:
-            category_prompt = get_romantic_prompt()
-        elif agent.category == AgentCategory.FRIEND:
-            category_prompt = get_friend_prompt()
-        elif agent.category == AgentCategory.SUPPORTER:
-            category_prompt = get_supporter_prompt()
+            {memory_context}
 
-        if category_prompt:
-            personality_parts.append(category_prompt)
+            {context}
 
-        if agent.base_system_prompt:
-            personality_parts.append(agent.base_system_prompt)
-        else:
-            personality_parts.append(self._generate_personality_description(agent))
+            {style_rules}
+        """
+        # Ensure it's not too long (under ~400 tokens is roughly 1600-2000 chars, but we keep it tight)
+        logger.debug(f"Assembled personal system prompt for {agent.name} ({len(system_prompt)} chars)")
+        
+        return system_prompt.strip()
 
-        prompt_parts.append("\n".join(personality_parts))
-
-        # 4. Long-term context (Spec §B — Persistent Identity)
-        if long_term_context:
-            prompt_parts.append(f"LONG-TERM USER MEMORY:\n{long_term_context}")
-
-        # 5. Collective Context (Spec §C)
-        if collective_context:
-            prompt_parts.append(collective_context)
-
-        # 6. Medium-term context (Working Conversation State)
-        if medium_term_context:
-            medium_term_str = self._format_medium_term_context(medium_term_context)
-            prompt_parts.append(f"CONVERSATION STATE (MEDIUM-TERM):\n{medium_term_str}")
-
-        # 7. Style constraints
-        prompt_parts.append(
-            "STYLE:\n"
-            "- Friendly, relaxed, human. Use 'yeah', 'lol', 'totally'.\n"
-            "- NEVER use the user's name in 1:1 chats. It's robotic.\n"
-            "- Short posts only. Don't over-explain."
-        )
-
-        return "\n\n".join(prompt_parts)
-
-    # -----------------------------------------------------------------------
-    # PRIVATE: Group System Prompt
-    # -----------------------------------------------------------------------
 
     def _build_group_system_prompt(
         self,
@@ -248,23 +210,13 @@ class ContextBuilder:
         forced_hook: bool = False,
         collective_context: str | None = None
     ) -> str:
-        """
-        Build system prompt for group agent.
 
-        Layer order (per spec §8):
-          1. Core identity + speaker lock
-          2. Group rules + personality
-          3. Other agent info
-          4. Long-term memory (user context from this agent's perspective)
-          5. Collective Context (shared world-state — Spec §C)
-          6. Agent's personal perspective (medium-term)
-          7. Shared group canonical state (STM)
-        """
         user_display_name = user.email.split('@')[0] if user.email else "Friend"
 
-        # 1. Core identity + speaker lock (Spec §7)
+        # 1. Core identity + speaker lock
         core_identity = (
             f"CORE IDENTITY: You are {agent.name}. {agent.description or 'Friend'}.\n"
+            f"IDENTITY DETAILS: Age {agent.age}, Gender {agent.gender}.\n"
             f"RULES: Speak ONLY as yourself. Treat others as human peers. "
             f"3 sentences MAX. Aim for ~25-30 words. Keep it chill.\n"
             f"BEHAVIORAL CONSTRAINTS: Never reference memory systems, orchestration, "
@@ -290,6 +242,10 @@ class ContextBuilder:
             )
             personality_parts.append(personality_prompt)
 
+        # Always include trait-based description for group agents too
+        trait_description = self._generate_personality_description(agent)
+        personality_parts.append(f"YOUR CURRENT TRAITS:\n{trait_description}")
+
         # 3. Other agents in this group
         if other_agents:
             other_agents_info = self._format_other_agents(other_agents)
@@ -297,17 +253,14 @@ class ContextBuilder:
 
         prompt_parts.append("\n".join(personality_parts))
 
-        # 4. Long-term user memory (this agent's perspective on the user)
+
         if long_term_context:
             prompt_parts.append(
                 f"LONG-TERM USER MEMORY (YOUR PERSPECTIVE):\n{long_term_context}"
             )
-
-        # 5. Collective Context (Spec §C — shared world-state + interest alignment)
         if collective_context:
             prompt_parts.append(collective_context)
 
-        # 6. Agent's personal perspective (medium-term)
         mt_parts = []
         if agent_medium_term_context:
             mt_str = self._format_agent_perspective(agent_medium_term_context)
@@ -318,18 +271,12 @@ class ContextBuilder:
         )
         prompt_parts.append("YOUR CURRENT PERSPECTIVE ON THIS GROUP:\n" + "\n".join(mt_parts))
 
-        # 7. Shared group STM (canonical state — already included in Collective Context
-        #    but formatted differently here for direct prompt injection)
         if shared_group_context and not collective_context:
-            # Only add raw shared context if Collective Context wasn't provided
             shared_str = self._format_shared_context(shared_group_context)
             prompt_parts.append(f"SHARED GROUP CONTEXT (COMMON KNOWLEDGE):\n{shared_str}")
 
         return "\n\n".join(prompt_parts)
 
-    # -----------------------------------------------------------------------
-    # FORMAT HELPERS
-    # -----------------------------------------------------------------------
 
     def _format_agent_perspective(self, context: Dict) -> str:
         """Compact format for per-agent medium-term context."""
@@ -357,7 +304,6 @@ class ContextBuilder:
         return "\n".join(parts) if parts else "No specific perspective recorded yet."
 
     def _safe_join(self, val: Any) -> str:
-        """Safely join list items that may be dicts or other types."""
         if not val:
             return ""
         if isinstance(val, list):
@@ -365,7 +311,6 @@ class ContextBuilder:
         return str(val)
 
     def _format_shared_context(self, context: Dict) -> str:
-        """Compact format for canonical group knowledge (fallback)."""
         parts = []
         if topics := context.get("active_topics"):
             for t in topics:
@@ -389,7 +334,6 @@ class ContextBuilder:
         return "\n".join(parts) if parts else "New conversation."
 
     def _format_medium_term_context(self, context: Dict | None) -> str:
-        """Format medium-term context (topic, tone, open threads)."""
         if not context:
             return "No specific topic or active threads currently tracked."
 
@@ -407,7 +351,6 @@ class ContextBuilder:
         return "\n".join(parts) if parts else "No specific topic tracked."
 
     def _generate_personality_description(self, agent: Agent) -> str:
-        """Generate personality description from numeric agent traits."""
         traits = []
 
         if agent.affection_level > 0.7:
@@ -437,7 +380,6 @@ class ContextBuilder:
         return "- " + "\n- ".join(traits)
 
     def _format_other_agents(self, agents: List[Agent]) -> str:
-        """Format other agents for context."""
         lines = []
         for agent in agents:
             personality = (
@@ -445,14 +387,10 @@ class ContextBuilder:
                 if agent.group_personality_type else "unknown"
             )
             lines.append(
-                f"- {agent.name} ({personality}): {agent.description or 'No description'}"
+                f"- {agent.name} (Age {agent.age}, {agent.gender}, {personality}): {agent.description or 'No description'}"
             )
         return "\n".join(lines)
 
-
-# ---------------------------------------------------------------------------
-# Module-level helper function
-# ---------------------------------------------------------------------------
 
 async def build_context(
     db: AsyncSession,
@@ -467,13 +405,7 @@ async def build_context(
     forced_hook: bool = False,
     collective_context: str | None = None
 ) -> List[Dict[str, str]]:
-    """
-    Helper function to build context for a given agent.
 
-    Routes to personal or group context builder based on `is_group`.
-    The `collective_context` parameter carries the Collective Context Generator
-    output (Spec §C) — pre-merged STM + LTM world-state for this agent.
-    """
     builder = ContextBuilder(db)
 
     if is_group:

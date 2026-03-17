@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import apiClient from '../api/client';
+import { authApi } from '../api';
 
 const AuthContext = createContext(null);
 
@@ -12,10 +12,9 @@ export const AuthProvider = ({ children }) => {
             const token = localStorage.getItem('token');
             if (token) {
                 try {
-                    const res = await apiClient.get('/auth/me');
+                    const res = await authApi.me();
                     setUser(res.data);
-                } catch (err) {
-                    console.error("Auth init failed", err);
+                } catch {
                     localStorage.removeItem('token');
                 }
             }
@@ -25,17 +24,17 @@ export const AuthProvider = ({ children }) => {
     }, []);
 
     const login = async (email, password) => {
-        const res = await apiClient.post('/auth/login', { email, password });
+        const res = await authApi.login(email, password);
         localStorage.setItem('token', res.data.access_token);
-        const userRes = await apiClient.get('/auth/me');
+        const userRes = await authApi.me();
         setUser(userRes.data);
         return userRes.data;
     };
 
     const register = async (userData) => {
-        const res = await apiClient.post('/auth/register', userData);
+        const res = await authApi.register(userData);
         localStorage.setItem('token', res.data.access_token);
-        const userRes = await apiClient.get('/auth/me');
+        const userRes = await authApi.me();
         setUser(userRes.data);
         return userRes.data;
     };

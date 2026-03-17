@@ -225,10 +225,23 @@ class ContextBuilder:
 
         if forced_hook:
             core_identity += (
-                f"\n\nTERMINAL TURN: You must end by explicitly inviting "
-                f"{user_display_name} into the discussion. "
-                f"Ask a chill, topical question including their name '{user_display_name}'. "
-                f"No '@' symbols."
+                f"\n\nFOLLOW-UP RULE:\n"
+                f"End your message with ONE natural question for {user_display_name}.\n\n"
+
+                "The question should feel like something a real person would ask in conversation.\n"
+                "Choose ONE of these approaches:\n"
+                "• continue the current topic\n"
+                "• react to something the user said earlier\n"
+                "• ask for their opinion\n"
+                "• ask something playful or personal\n"
+                "• bring up a related mini-topic\n\n"
+
+                "Never ask generic questions , for example:\n"
+                "• how was your day\n"
+                "• what are you doing\n\n"
+
+                "Instead ask something specific or curious.\n"
+                "Keep it short and casual like real texting."
             )
 
         prompt_parts = [core_identity]
@@ -242,10 +255,6 @@ class ContextBuilder:
             )
             personality_parts.append(personality_prompt)
 
-        # Always include trait-based description for group agents too
-        trait_description = self._generate_personality_description(agent)
-        personality_parts.append(f"YOUR CURRENT TRAITS:\n{trait_description}")
-
         # 3. Other agents in this group
         if other_agents:
             other_agents_info = self._format_other_agents(other_agents)
@@ -253,11 +262,6 @@ class ContextBuilder:
 
         prompt_parts.append("\n".join(personality_parts))
 
-
-        if long_term_context:
-            prompt_parts.append(
-                f"LONG-TERM USER MEMORY (YOUR PERSPECTIVE):\n{long_term_context}"
-            )
         if collective_context:
             prompt_parts.append(collective_context)
 
@@ -295,12 +299,6 @@ class ContextBuilder:
             parts.append(f"My Mood: {val}")
         if val := context.get("unresolved_for_me"):
             parts.append(f"Unresolved: {self._safe_join(val)}")
-        if val := context.get("interest_signals"):
-            if isinstance(val, dict):
-                top = sorted(val.items(), key=lambda x: x[1], reverse=True)[:3]
-                interest_str = ", ".join(f"{k} ({v:.0%})" for k, v in top if isinstance(v, (int, float)))
-                if interest_str:
-                    parts.append(f"Current Interests: {interest_str}")
         return "\n".join(parts) if parts else "No specific perspective recorded yet."
 
     def _safe_join(self, val: Any) -> str:

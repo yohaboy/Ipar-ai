@@ -334,6 +334,11 @@ class AgentOrchestrator:
             )
             last_msg = msg_res.scalar_one_or_none()
             
+            if not last_msg:
+                # GLOBAL RULE 0: No silence breaking on first-time/empty chats
+                logger.info(f"[Orchestrator] Empty chat {chat_id}. Skipping silence breaker.")
+                return
+
             if last_msg:
                 # GLOBAL RULE 1: No consecutive silence breakers
                 if last_msg.message_group_id == "silence_breaker":

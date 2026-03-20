@@ -52,10 +52,14 @@ async def list_chats(
             is_o = agent.is_online
             ls = agent.last_seen
             
+        title = c.title
+        if not title and c.chat_type == ChatType.PERSONAL and c.participants:
+            title = c.participants[0].agent.name
+
         resp.append(ChatResponse(
             id=c.id,
             chat_type=c.chat_type,
-            title=c.title,
+            title=title,
             is_active=c.is_active,
             last_message_at=c.last_message_at,
             is_online=is_o,
